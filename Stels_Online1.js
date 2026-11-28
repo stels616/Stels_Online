@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.192",
+  var STELS_ONLINE_VERSION = "1.1.191",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -292,6 +292,7 @@
       "veoveo",
       "tartuga",
       "vkmovie",
+      "vkvideo",
       "fanserials",
       "uafilms-ashdi",
       "uafilms-tortuga",
@@ -325,6 +326,7 @@
       veoveo: "VeoVeo",
       tartuga: "Tartuga",
       vkmovie: "VKMovie",
+      vkvideo: "VK Видео",
       fanserials: "FanSerials",
       uaserials: "UASerials",
       uakinoax: "UAKino",
@@ -366,7 +368,8 @@
       iptvonline: "cdnvideohub",
       veoveo: "rc-veoveo",
       tartuga: "tartuga",
-      vkmovie: "vkmovie",
+      vkmovie: "cdnvideohub",
+      vkvideo: "vkvideo",
       getstv: "getstv",
       phantom: "collaps",
       pidtor: "collaps"
@@ -23480,6 +23483,10 @@
       if (t.stream) return i(t);
       if (!t.data_id) return a();
       var n = v + "video/" + t.data_id;
+      // VoKino uses publisher 12 / aggregator kp for its CVH playlist.
+      // Keep the generic CDNVideoHub path untouched; only VoKino gets the
+      // provider routing parameters on the video-metadata request.
+      if ("Vokino" === s) n += "?pub=12&aggr=kp";
       k(
         "video",
         new Lampa.Reguest(),
@@ -31004,9 +31011,9 @@
           imdb: !1
         },
         {
-          name: "vkmovie",
+          name: "vkvideo",
           title: "VK Видео",
-          source: new lampauaRemoteSource(this, e, ["vkmovie", "vkvideo", "vk видео", "vk видео фильм"], "VK Видео", {
+          source: new lampauaRemoteSource(this, e, ["vkvideo", "vk видео", "vkvideo фильм", "vk видео фильм"], "VK Видео", {
             host: "https://beta.mitsu.tv/api",
             token: !1,
             directPath: "vkmovie",
