@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.191",
+  var STELS_ONLINE_VERSION = "1.1.192",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -364,7 +364,7 @@
       fxapi: "filmix",
       starlight: "starlight",
       mirage: "rc-mirage",
-      vokino: "cdnvideohub",
+      vokino: "vokino",
       iptvonline: "cdnvideohub",
       veoveo: "rc-veoveo",
       tartuga: "tartuga",
@@ -23486,7 +23486,16 @@
       // VoKino uses publisher 12 / aggregator kp for its CVH playlist.
       // Keep the generic CDNVideoHub path untouched; only VoKino gets the
       // provider routing parameters on the video-metadata request.
-      if ("Vokino" === s) n += "?pub=12&aggr=kp";
+      if ("Vokino" === s) {
+        n += "?pub=12&aggr=kp";
+        stelsLog("vokino-video-resolve", {
+          source: s,
+          video_id: /^-?\d+(?:_\d+)?$/.test(String(t.data_id)) ? String(t.data_id) : "[non-numeric]",
+          video_id_type: typeof t.data_id,
+          route: "video/<id>?pub=12&aggr=kp",
+          media_keys: Object.keys(t.media || {}).slice(0, 40)
+        });
+      }
       k(
         "video",
         new Lampa.Reguest(),
@@ -31006,6 +31015,14 @@
           name: "cdnvideohub",
           title: "CDNVideoHub",
           source: new cdnvideohub(this, e, { movieVoiceFilter: !0, sourceTitle: "CDNVideoHub" }),
+          search: !1,
+          kp: !0,
+          imdb: !1
+        },
+        {
+          name: "vokino",
+          title: "Vokino",
+          source: new cdnvideohub(this, e, { movieVoiceFilter: !0, sourceTitle: "Vokino" }),
           search: !1,
           kp: !0,
           imdb: !1
