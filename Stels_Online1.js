@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.193",
+  var STELS_ONLINE_VERSION = "1.1.194",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -293,6 +293,11 @@
       "tartuga",
       "vkmovie",
       "vkvideo",
+      "videohub",
+      "lumio-zetflix",
+      "kinoman",
+      "lumio-hdvb",
+      "rutube",
       "fanserials",
       "uafilms-ashdi",
       "uafilms-tortuga",
@@ -327,6 +332,11 @@
       tartuga: "Tartuga",
       vkmovie: "VKMovie",
       vkvideo: "VK Видео",
+      "videohub": "VideoHub",
+      "lumio-zetflix": "Zetflix",
+      "kinoman": "Kinoman",
+      "lumio-hdvb": "HDVB (Lumio)",
+      "rutube": "Rutube",
       fanserials: "FanSerials",
       uaserials: "UASerials",
       uakinoax: "UAKino",
@@ -370,6 +380,11 @@
       tartuga: "tartuga",
       vkmovie: "cdnvideohub",
       vkvideo: "vkvideo",
+      "videohub": "videohub",
+      "lumio-zetflix": "lumio-zetflix",
+      "kinoman": "kinoman",
+      "lumio-hdvb": "lumio-hdvb",
+      "rutube": "rutube",
       getstv: "getstv",
       phantom: "collaps",
       pidtor: "collaps"
@@ -28216,6 +28231,238 @@
         (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
+  // Kinoman from Lumio 1.32.6: provider resolver runs in an opaque-origin, SRI-pinned sandbox.
+  var nexusKinomanState = null;
+    function nexusKinomanFrame() {
+        var store = {}, api = null, started = false, queue = [], ready = false;
+        function send(message) { message.lumioKinoman = 1; try { parent.postMessage(message, '*'); } catch (e) {} }
+        function has(key) { return Object.prototype.hasOwnProperty.call(store, key); }
+        function noop() {}
+        var events = { follow: noop, send: noop, remove: noop };
+        window.Lampa = {
+            Storage: {
+                get: function (key, empty) { return has(key) ? store[key] : empty; },
+                set: function (key, value) { store[key] = value; send({ key: key, value: value }); },
+                field: function (key) { return has(key) ? store[key] : ''; },
+                cache: function (key, limit, empty) { if (!has(key)) store[key] = empty !== undefined ? empty : {}; return store[key]; },
+                listener: events
+            },
+            Platform: { is: function () { return false; }, any: function () { return false; } },
+            Player: { playdata: function () { return {}; }, listener: events },
+            Utils: { uid: function (length) {
+                var chars = 'abcdefghijklmnopqrstuvwxyz0123456789', out = '';
+                for (var i = 0; i < (length || 8); i++) out += chars.charAt(Math.floor(Math.random() * chars.length));
+                return out;
+            } },
+            Listener: events, Component: { add: noop }, Activity: { active: function () { return {}; }, listener: events },
+            Manifest: {}, Lang: { translate: function (key) { return key; }, add: noop }
+        };
+        // A sandboxed document has no web storage: give the script an in-memory one.
+        function memory() {
+            var data = {};
+            return {
+                getItem: function (key) { return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null; },
+                setItem: function (key, value) { data[key] = String(value); },
+                removeItem: function (key) { delete data[key]; },
+                clear: function () { data = {}; },
+                key: function (index) { return Object.keys(data)[index] || null; },
+                length: 0
+            };
+        }
+        ['localStorage', 'sessionStorage'].forEach(function (name) {
+            try { Object.defineProperty(window, name, { value: memory(), configurable: true }); } catch (e) {}
+        });
+        // Skip the provider's UI bootstrap, only the exported resolver is used.
+        window.bwa_plugin = true;
+        function resolve(message) {
+            if (!api) { send({ id: message.id, error: 1 }); return; }
+            try {
+                api.resolve(message.movie, message.options, function (err, result) {
+                    if (err || !result) { send({ id: message.id, error: 1 }); return; }
+                    var voices = [];
+                    (result.voices || []).forEach(function (row) {
+                        if (!row) return;
+                        var hls = row.qualities && row.qualities['1080p'];
+                        voices.push({ voice: String(row.voice || ''), qualities: hls && hls.url ? { '1080p': { kind: hls.kind, url: String(hls.url) } } : {} });
+                    });
+                    send({ id: message.id, result: { source: result.source, voices: voices } });
+                });
+            } catch (e) { send({ id: message.id, error: 1 }); }
+        }
+        function loaded() {
+            api = window.BWA_API && typeof window.BWA_API.resolve === 'function' ? window.BWA_API : null;
+            ready = true;
+            send({ loaded: !!api });
+            queue.splice(0).forEach(resolve);
+        }
+        window.addEventListener('message', function (event) {
+            var message = event.data;
+            if (event.source !== parent || !message) return;
+            if (message.start && !started) {
+                started = true;
+                store = message.store || {};
+                var script = document.createElement('script');
+                script.onload = script.onerror = loaded;
+                script.crossOrigin = 'anonymous';
+                script.integrity = message.integrity;
+                script.src = message.src;
+                document.head.appendChild(script);
+            } else if (message.resolve) {
+                if (ready) resolve(message); else queue.push(message);
+            }
+        });
+        send({ hello: 1 });
+    }
+
+    function nexusKinomanApi(callback) {
+        if (nexusKinomanState) {
+            if (nexusKinomanState.api) callback(nexusKinomanState.api);
+            else nexusKinomanState.waiters.push(callback);
+            return;
+        }
+
+        var STORE = 'stels_lumio_kinoman_store';
+        var frame = document.createElement('iframe');
+        frame.style.display = 'none';
+        frame.setAttribute('aria-hidden', 'true');
+        frame.setAttribute('sandbox', 'allow-scripts');
+        var state = nexusKinomanState = { waiters: [callback], api: null };
+        var pending = {}, number = 0;
+        var timer = setTimeout(function () { complete(null); }, 10000);
+
+        function complete(api) {
+            if (nexusKinomanState !== state || state.api) return;
+            clearTimeout(timer);
+            state.api = api;
+            if (!api) {
+                nexusKinomanState = null;
+                window.removeEventListener('message', receive);
+                if (frame.parentNode) frame.parentNode.removeChild(frame);
+            }
+            var waiters = state.waiters.splice(0);
+            waiters.forEach(function (waiter) { waiter(api); });
+        }
+        function stored() {
+            var value = Lampa.Storage.get(STORE, '{}');
+            if (typeof value === 'string') { try { value = JSON.parse(value); } catch (e) { value = null; } }
+            return value && typeof value === 'object' ? value : {};
+        }
+        function receive(event) {
+            var message = event.data;
+            if (event.source !== frame.contentWindow || !message || !message.lumioKinoman) return;
+            if (message.hello) {
+                frame.contentWindow.postMessage({
+                    start: 1, store: stored(), src: 'https://app.bwa.ad/online.js',
+                    integrity: 'sha384-tx2V8+MRf51PmdsbZUdD6lCsA6eyY6ODIZW3ORa4HJXqjEB73lJRYKyYRvyCfOzb'
+                }, '*');
+            } else if (typeof message.loaded === 'boolean') {
+                complete(message.loaded ? { resolve: function (movie, options, done) {
+                    var id = ++number;
+                    // The caller has its own deadline; this only keeps the list of unanswered calls short.
+                    var expire = setTimeout(function () { delete pending[id]; }, 30000);
+                    pending[id] = function (answer) { clearTimeout(expire); done(answer.error ? new Error('kinoman') : null, answer.result); };
+                    frame.contentWindow.postMessage({ resolve: 1, id: id, movie: movie, options: options }, '*');
+                } } : null);
+            } else if (typeof message.key === 'string') {
+                var json = JSON.stringify(message.value === undefined ? null : message.value);
+                if (message.key.length < 80 && json.length < 8000) {
+                    var store = stored();
+                    if (Object.keys(store).length < 40 || Object.prototype.hasOwnProperty.call(store, message.key)) {
+                        store[message.key] = JSON.parse(json);
+                        Lampa.Storage.set(STORE, store, true);
+                    }
+                }
+            } else if (Object.prototype.hasOwnProperty.call(pending, message.id)) {
+                var answer = pending[message.id];
+                delete pending[message.id];
+                answer(message);
+            }
+        }
+
+        window.addEventListener('message', receive);
+        frame.srcdoc = '<!doctype html><meta charset="utf-8"><script>(' + nexusKinomanFrame.toString() + ')();<' + '/script>';
+        document.body.appendChild(frame);
+    }
+
+    function nexusKinomanVoice(label) {
+        return String(label || '').toLowerCase().replace(/ё/g, 'е').replace(/[^0-9a-zа-я]+/g, ' ').trim();
+    }
+
+    function nexusKinomanResolve(selection, callback) {
+        if (!selection || !/^\d{1,10}$/.test(String(selection.tmdb || '')) || !selection.translate) {
+            callback(null, 'Kinoman: неповні дані вибраного перекладу.'); return;
+        }
+        var serial = selection.season > 0 && selection.episode > 0;
+        var movie = { source: 'tmdb', id: Number(selection.tmdb) };
+        var date = selection.year > 0 ? selection.year + '-01-01' : '';
+        var options = { source: 'peregon' };
+        if (serial) {
+            movie.name = selection.title;
+            movie.original_name = selection.originalTitle;
+            movie.first_air_date = date;
+            options.season = selection.season;
+            options.episode = selection.episode;
+        } else {
+            movie.title = selection.title;
+            movie.original_title = selection.originalTitle;
+            movie.release_date = date;
+        }
+
+        var finished = false;
+        var timer = setTimeout(function () {
+            finish(null, 'Kinoman не успел получить видео. Попробуйте ещё раз.');
+        }, 16000);
+        function finish(stream, error) {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timer);
+            callback(stream, error);
+        }
+
+        nexusKinomanApi(function (api) {
+            if (finished) return;
+            if (!api) { finish(null, 'Не удалось загрузить проигрыватель Kinoman.'); return; }
+            try {
+                api.resolve(movie, options, function (err, result) {
+                    if (err || !result || result.source !== options.source || !Array.isArray(result.voices)) {
+                        finish(null, 'Kinoman временно не смог получить видео.');
+                        return;
+                    }
+                    var wanted = nexusKinomanVoice(selection.translate);
+                    var matches = result.voices.filter(function (row) { return row && nexusKinomanVoice(row.voice) === wanted; });
+                    var exact = matches.filter(function (row) { return row.voice === selection.translate; });
+                    var voice = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : null;
+                    if (!voice) { finish(null, 'Kinoman не вернул выбранную озвучку.'); return; }
+
+                    var hls = voice.qualities && voice.qualities['1080p'];
+                    if (!hls || hls.kind !== 'hls' || !/^https:\/\/(?:[a-z0-9-]+\.)+fovea\.club\/[^\s?#]+\.m3u8(?:[?#]|$)/i.test(hls.url)) {
+                        finish(null, 'Kinoman не вернул поток 1080p для выбранной озвучки.');
+                        return;
+                    }
+                    finish({
+                        method: 'play', url: hls.url, translate: selection.translate,
+                        title: selection.title, season: selection.season, episode: selection.episode
+                    });
+                });
+            } catch (e) { finish(null, 'Kinoman временно недоступен.'); }
+        });
+    }
+
+  // Lumio free-source routes, isolated from the existing native/remote engines.
+  var STELS_LUMIO_SOURCES = {
+    "videohub": { title: "VideoHub", url: "https://beta.mitsu.tv/api/lite/cdnvideohub", host: "https://beta.mitsu.tv/api" },
+    "lumio-zetflix": { title: "Zetflix", url: "https://beta.mitsu.tv/api/lite/zetflix", host: "https://beta.mitsu.tv/api" },
+    "kinoman": { title: "Kinoman", url: "https://beta.mitsu.tv/vip-bot/kinoman-preview.php", host: "https://beta.mitsu.tv/api" },
+    "lumio-hdvb": { title: "HDVB (Lumio)", url: "https://vip.mitsu.tv/api-free/lite/hdvb", host: "https://vip.mitsu.tv/api-free" },
+    "rutube": { title: "Rutube", url: "https://beta.mitsu.tv/api/lite/rutubemovie", host: "https://beta.mitsu.tv/api" }
+  };
+  function stelsLumioSource(component, object, key) {
+    var d = STELS_LUMIO_SOURCES[key];
+    return new lampauaRemoteSource(component, object, [key, d.title], d.title, {
+      host: d.host, directUrl: d.url, preferDirect: !0, token: !1,
+      movieVoiceFilter: !0, sourceQualityHint: !0, lumioKey: key
+    });
+  }
   function lampauaRemoteSource(component, _object, aliases, sourceTitle, remoteOptions) {
     var network = new Lampa.Reguest(),
       object = _object;
@@ -28235,7 +28482,9 @@
       lampauaVoiceQualityCache = {},
       lampauaVoiceQualityPending = {},
       lampauaVoiceQualityRunId = 0;
+    var lumioKey = remoteOptions.lumioKey || "", lumioEpoch = 0, lumioPage = "", lumioSteps = 0;
     function remoteDirectUrl() {
+      if (remoteOptions.directUrl) return remoteOptions.directUrl;
       var e = remoteOptions.directPath || remoteOptions.directBalanser || "";
       return e ? host + "lite/" + String(e).replace(/^\/+/, "") : "";
     }
@@ -28251,6 +28500,14 @@
     var wanted = (aliases || []).map(norm).filter(Boolean);
     function account(e) {
       e += "";
+      if (lumioKey) {
+        // Match Lumio's free accountUrl: no account email, borrowed token or VIP lease.
+        if (lumioKey === "kinoman" || !/^https:\/\/(?:beta|vip)\.mitsu\.tv\//i.test(e)) return e;
+        var uid = Lampa.Storage.get("lampac_unic_id", ""), nws = Lampa.Storage.get("lampac_nws_id", "") || Lampa.Storage.get("lampac_nwsid", "");
+        if (uid && !/[?&]uid=/.test(e)) e = Lampa.Utils.addUrlComponent(e, "uid=" + encodeURIComponent(uid));
+        if (nws && !/[?&]nws_id=/.test(e)) e = Lampa.Utils.addUrlComponent(e, "nws_id=" + encodeURIComponent(nws));
+        return e;
+      }
       var t = !1 === remoteOptions.token ? "" : remoteOptions.token || atob("NTQ0OTYzNzQ1MQ==");
       if (-1 == e.indexOf("account_email=")) {
         var i = Lampa.Storage.get("account_email");
@@ -28276,7 +28533,12 @@
       }
       return e;
     }
-    function addHeaders() {
+    function addHeaders(url) {
+      if (lumioKey) {
+        if (lumioKey === "kinoman" || !/^https:\/\/(?:beta|vip)\.mitsu\.tv\//i.test(String(url || ""))) return {};
+        var kit = Lampa.Storage.get("kit_aesgcmkey", "");
+        return kit ? { "X-Kit-AesGcm": kit } : {};
+      }
       var e = Lampa.Storage.get(remoteOptions.headerKey || "kit_aesgcmkey", "") || Lampa.Storage.get("bwaesgcmkey", "");
       return e ? { "X-Kit-AesGcm": e } : {};
     }
@@ -28284,7 +28546,7 @@
       return (host || "").replace(/\/$/, "");
     }
     function remoteHostKey() {
-      return remoteHostBase().replace("http://", "").replace("https://", "");
+      return (lumioKey ? "stels-lumio:" : "") + remoteHostBase().replace("http://", "").replace("https://", "");
     }
     function remoteAndroidVersion() {
       if (!Lampa.Platform.is("android")) return 0;
@@ -28341,7 +28603,7 @@
     }
     function remoteRchRegistry(client, startConnection) {
       var hkey = remoteHostKey(),
-        base = remoteHostBase(),
+        base = lumioKey ? "https://beta.mitsu.tv/api" : remoteHostBase(),
         state = remoteRchEnsure();
       remoteRchTypeInvoke(function () {
         try {
@@ -28410,6 +28672,7 @@
                   }
                 else sendResult("result", e);
               }
+              if (lumioKey && (url === "eval" || url === "evalrun")) { if (url === "eval") result(""); return; }
               if ("eval" == url)
                 try {
                   result(eval(data));
@@ -28486,6 +28749,11 @@
       }
     }
     function remoteRchRun(e, t) {
+      if (lumioKey) {
+        if (!e || !/^wss:\/\/(?:beta|vip)\.mitsu\.tv(?:\/|$)/i.test(String(e.nws || ""))) return t(!1);
+        var done = t, finished = false, timer = setTimeout(function() { t(!1); }, 12000);
+        t = function(ok) { if (finished) return; finished = true; clearTimeout(timer); done(ok); };
+      }
       if (
         (stelsLog("remote-rch-run", { source: sourceTitle, host: remoteHostBase(), has_nws: !(!e || !e.nws) }),
         !e || !e.nws)
@@ -28494,7 +28762,7 @@
       if ("undefined" == typeof NativeWsClient)
         try {
           Lampa.Utils.putScript(
-            [remoteHostBase() + "/js/nws-client-es5.js?v21042026"],
+            [(lumioKey ? "https://beta.mitsu.tv/api" : remoteHostBase()) + "/js/nws-client-es5.js?v21042026"],
             function () {},
             !1,
             function () {
@@ -28513,6 +28781,10 @@
       else remoteRchInvoke(e, t);
     }
     function absolute(e) {
+      if (lumioKey && e) {
+        e = String(e).trim().replace(/^https?:\/\/(?:127\.0\.0\.1|localhost):9118/i, remoteHostBase());
+        return component.fixLink(e, lumioPage || remoteDirectUrl() || host);
+      }
       return e ? component.fixLink(e, host) : "";
     }
     function requestParams(e) {
@@ -28529,12 +28801,17 @@
         : preferred_title_override || i.title || i.name || select_title || "";
       (t.push("title=" + encodeURIComponent(r)),
         t.push("original_title=" + encodeURIComponent(i.original_title || i.original_name || "")),
-        t.push("serial=" + (i.name ? 1 : 0)),
+        t.push("serial=" + (i.name || (lumioKey && i.media_type === "tv") ? 1 : 0)),
         t.push("original_language=" + (i.original_language || "")),
         t.push("year=" + ((i.release_date || i.first_air_date || "0000") + "").slice(0, 4)),
         t.push("source=" + (/^cub$/i.test(a || "") && "UafilmMe" === sourceTitle && n ? "tmdb" : a)),
         t.push("clarification=" + (object.clarification ? 1 : 0)),
         t.push("similar=" + !!object.similar));
+      if (lumioKey) {
+        if (lumioKey === "videohub" && !/[?&]quality=/.test(e)) t.push("quality=true");
+        if (lumioKey !== "kinoman") t.push("rchtype=" + encodeURIComponent(Lampa.Platform.is("android") ? "apk" : Lampa.Platform.is("tizen") ? "cors" : remoteRchEnsure().type || "web"));
+        return e + (e.indexOf("?") >= 0 ? "&" : "?") + t.join("&");
+      }
       var o = remoteRchEnsure(),
         s = Lampa.Platform.is("android") ? "apk" : Lampa.Platform.is("tizen") ? "cors" : o.type || "web";
       return (
@@ -28729,11 +29006,22 @@
         ));
     }
     function parseJsonDate(e, t) {
+      if (lumioKey) {
+        var rows;
+        try { rows = typeof e === "string" ? JSON.parse(e) : e; } catch (ignore) {}
+        if (Array.isArray(rows)) return rows.filter(function(row) {
+          if (!row || typeof row !== "object") return false;
+          var button = !!(row.button || row.type === "button" || row.class === "videos__button");
+          return t === ".videos__button" ? button : !button;
+        }).map(function(row) { var copy = {}; Object.keys(row).forEach(function(k) { copy[k] = row[k]; }); return lumioNormalizeRow(copy); });
+      }
       try {
         var i = $("<div>" + e + "</div>"),
           a = [];
+        var nodes = i.find(t);
+        if (lumioKey && t === ".videos__item" && !nodes.length) nodes = i.find("[data-json]").not(".videos__button");
         return (
-          i.find(t).each(function () {
+          nodes.each(function () {
             var e = $(this),
               t = e.attr("data-json") || "{}",
               i = Lampa.Arrays.decodeJson(t, {}),
@@ -28750,7 +29038,7 @@
                     .trim()
                 )),
               (i.active = e.hasClass("active")),
-              a.push(i));
+              a.push(lumioKey ? lumioNormalizeRow(i) : i));
           }),
           a
         );
@@ -28761,7 +29049,30 @@
         );
       }
     }
+    function lumioNormalizeRow(row) {
+      var text = String(row.text || row.title || ""), m;
+      row.text = text;
+      row.season = parseInt(row.season || row.s || 0, 10) || 0;
+      row.episode = parseInt(row.episode || row.e || 0, 10) || 0;
+      if (!row.season && (m = text.match(/(\d+)\s*(?:сезон|season)/i))) row.season = +m[1];
+      if (!row.episode && (m = text.match(/(\d+)\s*(?:серия|серія|episode)/i))) row.episode = +m[1];
+      if (typeof row.url === "string" && row.url) row.url = absolute(row.url);
+      if (typeof row.stream === "string" && row.stream) row.stream = absolute(row.stream);
+      if (row.quality && typeof row.quality === "object") Object.keys(row.quality).forEach(function(k) {
+        if (typeof row.quality[k] === "string" && row.quality[k]) row.quality[k] = absolute(row.quality[k]);
+      });
+      if (row.url && !row.method) row.method = row.folder ? "link" : isPlayableUrl(row.url) ? "play" : "call";
+      if (row.season && !row.episode && row.url && row.method !== "call" && row.method !== "play") row.method = "link";
+      return row;
+    }
     function request(e) {
+      if (lumioKey) {
+        e = absolute(e);
+        if (!/^https:\/\/(?:beta|vip)\.mitsu\.tv\//i.test(e)) return component.empty(sourceTitle + ": непідтримуваний URL каталогу");
+        if (++lumioSteps > 16) return component.empty(sourceTitle + ": перевищено ліміт переходів каталогу");
+        if (lumioKey === "videohub" && /\/lite\/cdnvideohub(?:[/?]|$)/i.test(e) && !/[?&]quality=/.test(e)) e = Lampa.Utils.addUrlComponent(e, "quality=true");
+        lumioPage = e;
+      }
       ((e = absolute(e)),
         stelsLog("lampaua-request", { source: sourceTitle, url: e }),
         network.clear(),
@@ -28775,7 +29086,7 @@
               component.empty(a));
           },
           !1,
-          { dataType: "text", headers: addHeaders() }
+          { dataType: "text", headers: addHeaders(e) }
         ));
     }
     function safeDecodeJson(e) {
@@ -28938,7 +29249,7 @@
       return (
         !("string" != typeof t || !t) &&
         !isPlayableUrl(t) &&
-        (/(?:\/lite\/|\/movie(?:\?|$)|[?&]rjson=|[?&]href=|[?&]voice=)/i.test(t) || 0 === t.indexOf(remoteHostBase()))
+        (/(?:\/lite\/|\/movie(?:\?|$)|[?&]rjson=|[?&]href=|[?&]voice=)/i.test(t) || 0 === t.indexOf(remoteHostBase()) || (lumioKey === "kinoman" && /^https:\/\/beta\.mitsu\.tv\/vip-bot\/kinoman-preview\.php/i.test(t)))
       );
     }
     function remotePickStreamFromText(e) {
@@ -28954,6 +29265,12 @@
     }
     function getFileUrl(e, t) {
       if (!e) return t(!1, {});
+      var epoch = lumioEpoch;
+      if (lumioKey) {
+        var callback = t;
+        t = function(a, b) { if (epoch === lumioEpoch) callback(a, b); };
+        if (lumioKey === "kinoman" && component && component._stelsPrecheck) return t(!1, {});
+      }
       var i = remoteLooksLikeEndpoint(e);
       if ("call" != e.method && !i && ("play" == e.method || isRealStreamValue(e.stream) || isPlayableUrl(e.url)))
         return (
@@ -29010,7 +29327,7 @@
         );
       }
       (network.clear(),
-        network.timeout(i ? 3500 : 2e4),
+        network.timeout(lumioKey ? 15e3 : i ? 3500 : 2e4),
         stelsLog("lampaua-getfile-request", {
           source: sourceTitle,
           title: e.title || e.text,
@@ -29022,7 +29339,27 @@
         network.native(
           account(absolute(e.url)),
           function (a) {
-            var n = remotePickPlayableFromHtml((a = safeDecodeJson(a)), e) || remotePickStreamFromText(a);
+            if (lumioKey && epoch !== lumioEpoch) return;
+            a = safeDecodeJson(a);
+            if (lumioKey && a && (a.accsdb || a.error || a.access_denied)) {
+              stelsLog("lumio-source-access-error", { source: sourceTitle, error: String(a.msg || a.error || "Access denied").slice(0, 160) });
+              return t(!1, a);
+            }
+            if (lumioKey === "kinoman" && a && a.method === "kinoman-device") {
+              if (!/^https:\/\/beta\.mitsu\.tv\/vip-bot\/kinoman-preview\.php(?:[?]|$)/i.test(absolute(e.url))) return t(!1, {});
+              stelsLog("lumio-kinoman-resolve", { source: sourceTitle, season: a.season || 0, episode: a.episode || 0 });
+              return nexusKinomanResolve(a, function(stream, error) {
+                if (epoch !== lumioEpoch) return;
+                if (!stream) {
+                  stelsLog("lumio-kinoman-error", { source: sourceTitle, error: error || "No stream" });
+                  return t(!1, {});
+                }
+                stream.quality = { "1080p": stream.url };
+                t(stream, stream);
+              });
+            }
+            if (lumioKey && a && typeof a === "object" && !Array.isArray(a) && !a.rch) a = lumioNormalizeRow(a);
+            var n = remotePickPlayableFromHtml(a, e) || remotePickStreamFromText(a);
             if (n)
               return ("call" == (n = normalizeRemotePlayableJson(n) || n).method || remoteLooksLikeEndpoint(n)) &&
                 n.url &&
@@ -29070,7 +29407,7 @@
                         t(!1, {});
                       },
                       !1,
-                      { headers: addHeaders() }
+                      { headers: addHeaders(absolute(e.url)) }
                     ));
                 })
               );
@@ -29100,7 +29437,7 @@
                 has_vast: !(!a || !a.vast),
                 url_preview: previewUrl((a && (a.url || a.stream || a.file)) || "")
               }),
-              i && "play" == e.method && (!a || !(a.url || a.stream || a.file || a.quality)))
+              !lumioKey && i && "play" == e.method && (!a || !(a.url || a.stream || a.file || a.quality)))
             ) {
               var r = lampauaEndpointDirectFallback(e);
               if (r)
@@ -29129,7 +29466,7 @@
                 status: a && a.status,
                 statusText: a && a.statusText
               }),
-              i && "play" == e.method && e.url)
+              !lumioKey && i && "play" == e.method && e.url)
             ) {
               var o = lampauaEndpointDirectFallback(e);
               return (
@@ -29147,7 +29484,7 @@
             t(!1, {});
           },
           !1,
-          { headers: addHeaders() }
+          lumioKey ? { headers: addHeaders(absolute(e.url)), dataType: "text" } : { headers: addHeaders() }
         ));
     }
     function preparePlayable(e, t, i) {
@@ -30041,6 +30378,7 @@
       var t = Lampa.Arrays.decodeJson(e, {});
       if ((Lampa.Arrays.isObject(e) && (e.rch || e.accsdb) && (t = e), t && t.accsdb))
         return component.empty(t.msg || "Access denied");
+      if (t && t.rch && lumioKey && lumioSteps > 2) return component.empty(sourceTitle + ": RCH не підтвердив доступ");
       if (t && t.rch)
         return (
           stelsLog("lampaua-rch-needed", { source: sourceTitle, stage: "parse", json: t }),
@@ -30049,6 +30387,7 @@
               return component.empty(
                 "Джерело потребує RCH/NativeWs, але NativeWs не запустився. Дивись лог Stels_Online."
               );
+            if (lumioKey) return request(lumioPage || requestParams(source_url));
             source_url
               ? request(requestParams(source_url))
               : loadSourceUrl(
@@ -30089,6 +30428,10 @@
         remote_quality_hint = n ? n[1].toLowerCase() : remote_quality_hint;
         var r = parseJsonDate(e, ".videos__item"),
           o = parseJsonDate(e, ".videos__button");
+        if (lumioKey) {
+          if (t && (t.error || t.access_denied)) return component.empty(sourceTitle + ": " + String(t.msg || t.error || "Access denied").slice(0, 160));
+          stelsLog("lumio-source-parse", { source: sourceTitle, items: r.length, buttons: o.length, methods: r.slice(0, 12).map(function(x) { return x.method || ""; }) });
+        }
         if (
           (stelsLog("lampaua-parse", {
             source: sourceTitle,
@@ -30122,6 +30465,10 @@
                 return e.active;
               })[0];
               c && ((choice.voice = o.indexOf(c)), (choice.voice_name = c.text), (choice.voice_url = c.url));
+            } else if (lumioKey && filter_find.voice && filter_find.voice.length) {
+              var selectedVoice = filter_find.voice[choice.voice] || filter_find.voice[0];
+              choice.voice_name = selectedVoice.title || sourceTitle;
+              choice.voice_url = selectedVoice.url || "";
             } else if (remoteOptions.voiceFromSimilar && filter_find.voice && filter_find.voice.length) {
               var u = filter_find.voice[choice.voice] || filter_find.voice[0];
               u &&
@@ -30235,6 +30582,14 @@
                 component.similars(l),
                 component.loading(!1));
             } else {
+              if (lumioKey && r.every(function(row) { return row && row.url && row.method === "link" && !row.episode; }) &&
+                  !r.some(function(row) { return row.season || /(?:сезон|season)/i.test(row.text || ""); }) &&
+                  (object.movie.name || object.movie.media_type === "tv")) {
+                filter_find.voice = r.map(function(row) { return { title: row.text || row.title || sourceTitle, url: row.url }; });
+                var lv = filter_find.voice[choice.voice] || filter_find.voice[0];
+                choice.voice = filter_find.voice.indexOf(lv); choice.voice_name = lv.title; choice.voice_url = lv.url;
+                return request(lv.url);
+              }
               filter_find.season = r.map(function (e) {
                 return { title: e.text, url: e.url };
               });
@@ -30300,6 +30655,7 @@
     }
     (wanted.length || (wanted = [norm(sourceTitle || "")]),
       (this.search = function (e, t, i) {
+        if (lumioKey) { lumioEpoch++; lumioPage = ""; lumioSteps = 0; }
         ((select_title = (object = e).search || object.movie.title || object.movie.name || ""),
           component.loading(!0),
           i && i[0] && (i[0].url || i[0].link)
@@ -30328,6 +30684,7 @@
           this.search(object));
       }),
       (this.filter = function (e, t, i) {
+        if (lumioKey) { lumioEpoch++; lumioSteps = 0; }
         if (((choice[t.stype] = i.index), "voice" == t.stype)) {
           var a = filter_find.voice[i.index];
           if (a) {
@@ -30358,6 +30715,7 @@
         setTimeout(component.closeFilter, 10);
       }),
       (this.destroy = function () {
+        if (lumioKey) { lumioEpoch++; lumioPage = ""; }
         (stelsStopSafePrecheck(), network.clear(), (current_videos = []));
       }));
   }
@@ -31038,6 +31396,11 @@
           kp: !0,
           imdb: !1
         },
+        { name: "videohub", title: "VideoHub", source: stelsLumioSource(this, e, "videohub"), search: !0, kp: !0, imdb: !0 },
+        { name: "lumio-zetflix", title: "Zetflix", source: stelsLumioSource(this, e, "lumio-zetflix"), search: !0, kp: !0, imdb: !0 },
+        { name: "kinoman", title: "Kinoman", source: stelsLumioSource(this, e, "kinoman"), search: !0, kp: !0, imdb: !0 },
+        { name: "lumio-hdvb", title: "HDVB (Lumio)", source: stelsLumioSource(this, e, "lumio-hdvb"), search: !0, kp: !0, imdb: !0 },
+        { name: "rutube", title: "Rutube", source: stelsLumioSource(this, e, "rutube"), search: !0, kp: !0, imdb: !0 },
         {
           name: "vkvideo",
           title: "VK Видео",
@@ -31868,6 +32231,7 @@
                 var a = stelsNormalizeSourceKey(t && t.name),
                   n = stelsNormalizeSourceKey(t && (t.engine || t.name));
                 try {
+                  if (Object.prototype.hasOwnProperty.call(STELS_LUMIO_SOURCES, a)) return stelsLumioSource(i, e, a);
                   if ("uaflix" === a || "uaflix" === n || "lampaua-uaflix" === n) return new uaflix(i, e);
                   if ("uafilm" === a || "uafilm" === n) return new uafilm(i, e);
                   if ("uafilms-ashdi" === a) return new stelsUAFilmsProvider(i, e, "ashdi", "Ashdi");
