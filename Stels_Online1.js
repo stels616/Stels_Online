@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.195",
+  var STELS_ONLINE_VERSION = "1.1.192",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -298,9 +298,6 @@
       "kinoman",
       "lumio-hdvb",
       "rutube",
-      "lumio-alloha4k",
-      "lumio-hdrezka4k",
-      "lumio-kinobase4k",
       "fanserials",
       "uafilms-ashdi",
       "uafilms-tortuga",
@@ -340,9 +337,6 @@
       "kinoman": "Kinoman",
       "lumio-hdvb": "HDVB (Lumio)",
       "rutube": "Rutube",
-      "lumio-alloha4k": "Alloha 4K",
-      "lumio-hdrezka4k": "HDrezka 4K",
-      "lumio-kinobase4k": "Kinobase 4K",
       fanserials: "FanSerials",
       uaserials: "UASerials",
       uakinoax: "UAKino",
@@ -391,9 +385,6 @@
       "kinoman": "kinoman",
       "lumio-hdvb": "lumio-hdvb",
       "rutube": "rutube",
-      "lumio-alloha4k": "lumio-alloha4k",
-      "lumio-hdrezka4k": "lumio-hdrezka4k",
-      "lumio-kinobase4k": "lumio-kinobase4k",
       getstv: "getstv",
       phantom: "collaps",
       pidtor: "collaps"
@@ -1719,13 +1710,6 @@
         return;
       var a = stelsLogLoad(),
         n = { time: new Date().toISOString(), event: e || "event", data: t || {} };
-      // Keep Lumio's device credentials and bearer leases out of exported diagnostics.
-      try {
-        n.data = JSON.parse(JSON.stringify(n.data, function(key, value) {
-          if (/^(?:X-Lumio-Token|X-Lumio-Device|device_token|media_lease)$/i.test(key)) return "[redacted]";
-          return typeof value === "string" ? value.replace(/(https?:\/\/vip\.mitsu\.tv\/v\/)[^\s/?#"']+/gi, "$1[redacted]") : value;
-        }));
-      } catch (ignore) { n.data = { diagnostic_serialization_failed: true }; }
       (a.push(n),
         a.length > stelsLogMax() + 50 && (stelsLogBuffer = a = a.slice(a.length - stelsLogMax())),
         (stelsLogDirty = !0),
@@ -28470,16 +28454,13 @@
     "lumio-zetflix": { title: "Zetflix", url: "https://beta.mitsu.tv/api/lite/zetflix", host: "https://beta.mitsu.tv/api" },
     "kinoman": { title: "Kinoman", url: "https://beta.mitsu.tv/vip-bot/kinoman-preview.php", host: "https://beta.mitsu.tv/api" },
     "lumio-hdvb": { title: "HDVB (Lumio)", url: "https://vip.mitsu.tv/api-free/lite/hdvb", host: "https://vip.mitsu.tv/api-free" },
-    "rutube": { title: "Rutube", url: "https://beta.mitsu.tv/api/lite/rutubemovie", host: "https://beta.mitsu.tv/api" },
-    "lumio-alloha4k": { title: "Alloha 4K", url: "https://vip.mitsu.tv/api/lite/alloha4k", host: "https://vip.mitsu.tv/api", vip: true },
-    "lumio-hdrezka4k": { title: "HDrezka 4K", url: "https://vip.mitsu.tv/api/lite/mysource/flymaterez", host: "https://vip.mitsu.tv/api", vip: true },
-    "lumio-kinobase4k": { title: "Kinobase 4K", url: "https://vip.mitsu.tv/api/lite/kinobase", host: "https://vip.mitsu.tv/api", vip: true }
+    "rutube": { title: "Rutube", url: "https://beta.mitsu.tv/api/lite/rutubemovie", host: "https://beta.mitsu.tv/api" }
   };
   function stelsLumioSource(component, object, key) {
     var d = STELS_LUMIO_SOURCES[key];
     return new lampauaRemoteSource(component, object, [key, d.title], d.title, {
       host: d.host, directUrl: d.url, preferDirect: !0, token: !1,
-      movieVoiceFilter: !0, sourceQualityHint: !0, lumioKey: key, lumioVip: !!d.vip, noLazyPlaylist: !!d.vip
+      movieVoiceFilter: !0, sourceQualityHint: !0, lumioKey: key
     });
   }
   function lampauaRemoteSource(component, _object, aliases, sourceTitle, remoteOptions) {
@@ -28502,65 +28483,6 @@
       lampauaVoiceQualityPending = {},
       lampauaVoiceQualityRunId = 0;
     var lumioKey = remoteOptions.lumioKey || "", lumioEpoch = 0, lumioPage = "", lumioSteps = 0;
-    var lumioVip = !!remoteOptions.lumioVip, vipLease = "", vipUntil = 0, vipBinding = "", vipAuth = null;
-    var vipPaid = lumioKey === "lumio-alloha4k", vipFly = lumioKey === "lumio-hdrezka4k";
-    var flyCatalog = null, flyTrees = {}, flyScope = "";
-    function vipStable(url) {
-      return String(url || "").replace(/^https:\/\/(?:beta|vip)\.mitsu\.tv\/(?:v\/[^/]+\/)?api(?=\/|\?|$)/i, "https://vip.mitsu.tv/api");
-    }
-    function vipApiUrl(url) { return /^https:\/\/vip\.mitsu\.tv\/api(?:\/|\?|$)/i.test(vipStable(url)); }
-    function vipWire(url) {
-      return vipApiUrl(url) && vipLease ? vipStable(url).replace("https://vip.mitsu.tv/api", "https://vip.mitsu.tv/v/" + vipLease + "/api") : url;
-    }
-    function vipPaidVideo(url) { return vipPaid && /^https:\/\/vip\.mitsu\.tv\/api\/lite\/alloha4k\/video(?:\?|$)/i.test(vipStable(url)); }
-    function vipAv1() {
-      try {
-        var ua = String(navigator.userAgent || ""), type = 'video/mp4; codecs="av01.0.12M.08"';
-        if (/iPhone|iPad|iPod/i.test(ua) || (/Safari\//.test(ua) && /Macintosh/.test(ua) && !/Chrome|Chromium|Edg|Firefox/i.test(ua))) return false;
-        if (window.MediaSource && MediaSource.isTypeSupported) return MediaSource.isTypeSupported(type);
-        return !!document.createElement("video").canPlayType(type);
-      } catch (ignore) { return false; }
-    }
-    function vipPaidUrl(url, pay) {
-      url = vipStable(url).replace(/([?&])(?:pay|av1)=[^&]*/g, "$1").replace(/&{2,}/g, "&").replace("?&", "?").replace(/[?&]+$/, "");
-      return url + (url.indexOf("?") >= 0 ? "&" : "?") + (pay ? "pay=1&" : "") + "av1=" + (vipAv1() ? 1 : 0);
-    }
-    function vipAuthorize(done, failed) {
-      var id = String(Lampa.Storage.get("lumio_vip_device_id", "") || ""), token = String(Lampa.Storage.get("lumio_vip_device_token", "") || ""), epoch = lumioEpoch;
-      var binding = id + "\n" + token;
-      function fail(message) { if (epoch === lumioEpoch) failed(message); }
-      if (!id || !token) return fail("Потрібен активний Lumio VIP і прив'язаний пристрій. Увійдіть у Lumio на цьому пристрої.");
-      if (vipBinding === binding && vipLease && vipUntil > Date.now() + 30000) return done();
-      if (vipAuth && vipAuth.abort) try { vipAuth.abort(); } catch (ignore) {}
-      vipLease = ""; vipUntil = 0; vipBinding = "";
-      var x, ended = false;
-      function finish(message, reply) {
-        if (ended) return; ended = true; if (vipAuth === x) vipAuth = null;
-        if (epoch !== lumioEpoch) return;
-        if (id !== String(Lampa.Storage.get("lumio_vip_device_id", "") || "") || token !== String(Lampa.Storage.get("lumio_vip_device_token", "") || "")) return fail("Авторизація Lumio змінилася. Відкрийте джерело заново.");
-        if (message) { stelsLog("lumio-vip-auth", { source: sourceTitle, ok: false, status: x && x.status || 0 }); return fail(message); }
-        vipLease = reply.media_lease; vipUntil = Number(reply.media_lease_until) * 1000; vipBinding = binding;
-        stelsLog("lumio-vip-auth", { source: sourceTitle, ok: true }); done();
-      }
-      try {
-        x = new XMLHttpRequest(); vipAuth = x; x.open("POST", "https://vip.mitsu.tv/vip-auth/status", true); x.timeout = 7000;
-        x.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
-        x.onload = function() {
-          var j; try { j = JSON.parse(x.responseText); } catch (ignore) {}
-          if (x.status === 200 && j && j.ok && j.vip === true && j.routing_enabled === true && typeof j.media_lease === "string" && j.media_lease.length < 1024 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(j.media_lease) && Number(j.media_lease_until) * 1000 > Date.now()) return finish("", j);
-          finish(x.status === 401 || x.status === 403 || x.status === 200 ? "Lumio VIP не підтверджено або VIP-маршрут вимкнено." : "Сервер авторизації Lumio недоступний.");
-        };
-        x.onerror = x.ontimeout = function() { finish("Сервер авторизації Lumio недоступний."); };
-        x.onabort = function() { ended = true; };
-        x.send("action=status&device_id=" + encodeURIComponent(id) + "&device_token=" + encodeURIComponent(token));
-      } catch (ignore) { finish("Не вдалося перевірити Lumio VIP."); }
-    }
-    function vipRewritePlayback(value, depth) {
-      if (typeof value === "string") return vipApiUrl(value) ? vipWire(value) : value;
-      if (!value || typeof value !== "object" || depth > 6) return value;
-      Object.keys(value).forEach(function(k) { if (k !== "headers" && k !== "timeline") value[k] = vipRewritePlayback(value[k], depth + 1); });
-      return value;
-    }
     function remoteDirectUrl() {
       if (remoteOptions.directUrl) return remoteOptions.directUrl;
       var e = remoteOptions.directPath || remoteOptions.directBalanser || "";
@@ -28579,8 +28501,6 @@
     function account(e) {
       e += "";
       if (lumioKey) {
-        // VIP routes use only a server-issued lease for the linked device.
-        if (lumioVip && vipApiUrl(e)) e = vipWire(e);
         // Match Lumio's free accountUrl: no account email, borrowed token or VIP lease.
         if (lumioKey === "kinoman" || !/^https:\/\/(?:beta|vip)\.mitsu\.tv\//i.test(e)) return e;
         var uid = Lampa.Storage.get("lampac_unic_id", ""), nws = Lampa.Storage.get("lampac_nws_id", "") || Lampa.Storage.get("lampac_nwsid", "");
@@ -28617,12 +28537,7 @@
       if (lumioKey) {
         if (lumioKey === "kinoman" || !/^https:\/\/(?:beta|vip)\.mitsu\.tv\//i.test(String(url || ""))) return {};
         var kit = Lampa.Storage.get("kit_aesgcmkey", "");
-        var headers = kit ? { "X-Kit-AesGcm": kit } : {};
-        if (vipFly && /^https:\/\/vip\.mitsu\.tv\/api\/lite\/mysource\/flymaterez(?:[/?]|$)/i.test(vipStable(url))) {
-          headers["X-Lumio-Device"] = Lampa.Storage.get("lumio_vip_device_id", "");
-          headers["X-Lumio-Token"] = Lampa.Storage.get("lumio_vip_device_token", "");
-        }
-        return headers;
+        return kit ? { "X-Kit-AesGcm": kit } : {};
       }
       var e = Lampa.Storage.get(remoteOptions.headerKey || "kit_aesgcmkey", "") || Lampa.Storage.get("bwaesgcmkey", "");
       return e ? { "X-Kit-AesGcm": e } : {};
@@ -28868,8 +28783,7 @@
     function absolute(e) {
       if (lumioKey && e) {
         e = String(e).trim().replace(/^https?:\/\/(?:127\.0\.0\.1|localhost):9118/i, remoteHostBase());
-        var resolved = component.fixLink(e, lumioPage || remoteDirectUrl() || host);
-        return lumioVip ? vipStable(resolved) : resolved;
+        return component.fixLink(e, lumioPage || remoteDirectUrl() || host);
       }
       return e ? component.fixLink(e, host) : "";
     }
@@ -28894,7 +28808,6 @@
         t.push("clarification=" + (object.clarification ? 1 : 0)),
         t.push("similar=" + !!object.similar));
       if (lumioKey) {
-        if (vipPaid && !/[?&]av1=/.test(e)) t.push("av1=" + (vipAv1() ? 1 : 0));
         if (lumioKey === "videohub" && !/[?&]quality=/.test(e)) t.push("quality=true");
         if (lumioKey !== "kinoman") t.push("rchtype=" + encodeURIComponent(Lampa.Platform.is("android") ? "apk" : Lampa.Platform.is("tizen") ? "cors" : remoteRchEnsure().type || "web"));
         return e + (e.indexOf("?") >= 0 ? "&" : "?") + t.join("&");
@@ -28990,7 +28903,7 @@
           return;
         var t = stelsQualityLabel(
           stelsExtractMaxQualityFromAny(
-            remote_quality_hint || (!lumioVip && current_source && current_source.name) || "",
+            remote_quality_hint || (current_source && current_source.name) || "",
             0,
             "quality"
           )
@@ -29148,30 +29061,11 @@
       if (row.quality && typeof row.quality === "object") Object.keys(row.quality).forEach(function(k) {
         if (typeof row.quality[k] === "string" && row.quality[k]) row.quality[k] = absolute(row.quality[k]);
       });
-      if (vipPaidVideo(row.url)) { row.url = vipPaidUrl(row.url, false); row.method = "call"; }
       if (row.url && !row.method) row.method = row.folder ? "link" : isPlayableUrl(row.url) ? "play" : "call";
       if (row.season && !row.episode && row.url && row.method !== "call" && row.method !== "play") row.method = "link";
       return row;
     }
-    function vipFailure(error) {
-      var j = error && error.responseJSON;
-      if (!j && error && typeof error.responseText === "string" && error.responseText.length < 8192) try { j = JSON.parse(error.responseText); } catch (ignore) {}
-      var code = j && j.error || "", status = Number(error && error.status) || 0;
-      if (code === "vip_required" || status === 401 || status === 403) return sourceTitle + ": потрібен підтверджений доступ Lumio VIP (HTTP " + status + ")";
-      if (code === "invalid_voice" || code === "invalid_episode") return sourceTitle + ": вибрана озвучка або серія недоступна";
-      if (status === 429 || code === "fly_busy") return sourceTitle + ": сервер зайнятий, спробуйте пізніше";
-      return sourceTitle + ": не вдалося отримати дані" + (status ? " (HTTP " + status + ")" : "");
-    }
     function request(e) {
-      if (!lumioVip) return requestAuthorized(e);
-      e = absolute(e);
-      if (!vipApiUrl(e)) return component.empty(sourceTitle + ": непідтримуваний VIP-маршрут");
-      if (vipPaidVideo(e) || (vipPaid && /[?&]pay=1(?:&|$)/.test(e))) return component.empty(sourceTitle + ": відео відкривається лише після вибору серії або фільму");
-      if (vipFly && (object.movie.name || object.movie.media_type === "tv")) e = e.replace(/(\/lite\/mysource\/flymaterez)(?=\?|$)/i, "$1/discovery");
-      vipAuthorize(function() { requestAuthorized(e); }, function(message) { component.empty(message); });
-    }
-    function requestAuthorized(e) {
-      var requestEpoch = lumioEpoch;
       if (lumioKey) {
         e = absolute(e);
         if (!/^https:\/\/(?:beta|vip)\.mitsu\.tv\//i.test(e)) return component.empty(sourceTitle + ": непідтримуваний URL каталогу");
@@ -29185,10 +29079,9 @@
         network.timeout(15e3),
         network.native(
           account(e),
-          function(data) { if (!lumioVip || requestEpoch === lumioEpoch) parse(data); },
+          parse,
           function (t, i) {
-            if (lumioVip && requestEpoch !== lumioEpoch) return;
-            var a = lumioVip ? vipFailure(t) : network.errorDecode ? network.errorDecode(t, i) : "LampUA request error";
+            var a = network.errorDecode ? network.errorDecode(t, i) : "LampUA request error";
             (stelsLog("lampaua-request-fail", { source: sourceTitle, url: e, error: a, status: t && t.status }),
               component.empty(a));
           },
@@ -29284,7 +29177,6 @@
       return t ? t[1].toLowerCase().replace(/^([0-9]+)p$/, "$1p") : "";
     }
     function lampauaEnrichQualityFromTitle(e) {
-      if (lumioVip) return e; // Catalog labels are not resolved playback URLs.
       if (!e || e.qualitys || (e.quality && "object" == typeof e.quality)) return e;
       var t = e.stream || e.url || "";
       if (!t || "string" != typeof t) return e;
@@ -29371,16 +29263,7 @@
       for (var i in e) t[i] = e[i];
       return ((t.url = lampauaNormalizeMirageUrl(t.url || "")), lampauaEnrichQualityFromTitle(t));
     }
-    function getFileUrl(e, t, explicit) {
-      if (!lumioVip) return getFileUrlAuthorized(e, t, explicit);
-      if (!e || !explicit || component && component._stelsPrecheck) return t(!1, {});
-      vipAuthorize(function() {
-        var row = lampauaCloneItem(e);
-        if (vipPaidVideo(row.url)) { row.url = vipPaidUrl(row.url, true); row.method = "call"; }
-        getFileUrlAuthorized(row, t, explicit);
-      }, function(message) { Lampa.Noty.show(message); t(!1, {}); });
-    }
-    function getFileUrlAuthorized(e, t, explicit) {
+    function getFileUrl(e, t) {
       if (!e) return t(!1, {});
       var epoch = lumioEpoch;
       if (lumioKey) {
@@ -29429,7 +29312,6 @@
           }),
           t(!1, {})
         );
-      if (lumioVip && !vipApiUrl(absolute(e.url))) { Lampa.Noty.show(sourceTitle + ": непідтримуваний маршрут відео"); return t(!1, {}); }
       if (lampauaIsMirageEndpoint(e)) {
         var a = lampauaEndpointDirectFallback(e);
         return (
@@ -29460,7 +29342,6 @@
             if (lumioKey && epoch !== lumioEpoch) return;
             a = safeDecodeJson(a);
             if (lumioKey && a && (a.accsdb || a.error || a.access_denied)) {
-              if (lumioVip) Lampa.Noty.show(vipFailure({responseJSON:a}));
               stelsLog("lumio-source-access-error", { source: sourceTitle, error: String(a.msg || a.error || "Access denied").slice(0, 160) });
               return t(!1, a);
             }
@@ -29491,13 +29372,9 @@
                     endpoint: remoteLooksLikeEndpoint(n)
                   }),
                   (n.method = "call"),
-                  lumioVip ? t(!1, {}) : getFileUrl(n, t))
+                  getFileUrl(n, t))
                 : t(n, n);
-            if ((a = normalizeRemotePlayableJson(a)) && a.rch && lumioVip) {
-              Lampa.Noty.show(sourceTitle + ": сервер вимагає додаткове VIP RCH-підключення");
-              return t(!1, {});
-            }
-            if (a && a.rch)
+            if ((a = normalizeRemotePlayableJson(a)) && a.rch)
               return (
                 stelsLog("lampaua-rch-needed", {
                   source: sourceTitle,
@@ -29577,14 +29454,10 @@
                   t(r, r)
                 );
             }
-            if (lumioVip && (!a || typeof a !== "object" || !(a.url || a.stream || a.file))) {
-              Lampa.Noty.show(sourceTitle + ": сервер не повернув відеопотік"); return t(!1, {});
-            }
             t(a, a || {});
           },
           function (a, n) {
-            var r = lumioVip ? vipFailure(a) : network.errorDecode ? network.errorDecode(a, n) : "LampUA getFile request error";
-            if (lumioVip) Lampa.Noty.show(r);
+            var r = network.errorDecode ? network.errorDecode(a, n) : "LampUA getFile request error";
             if (
               (stelsLog("lampaua-getfile-fail", {
                 source: sourceTitle,
@@ -29651,7 +29524,6 @@
         lampauaIsMirageSource() && (o.isonline = !0),
         orUrlReserve(o),
         lampauaStabilizeUafilmMePlayable(o, "preparePlayable"),
-        lumioVip && vipRewritePlayback(o, 0),
         stelsLog("lampaua-playable-prepared", {
           source: sourceTitle,
           title: o.title,
@@ -29678,7 +29550,7 @@
       );
     }
     function lampauaSupportsVoiceFilter() {
-      return !lumioVip && (lampauaIsRezka720() || !!remoteOptions.voiceFromSimilar || lampauaIsMovieVoiceFilterSource());
+      return lampauaIsRezka720() || !!remoteOptions.voiceFromSimilar || lampauaIsMovieVoiceFilterSource();
     }
     function lampauaVoiceQualityEnabled() {
       var e = norm(sourceTitle || ""),
@@ -29721,10 +29593,6 @@
         ),
         a = lampauaVoiceQualityCache[i] || "";
       if (a) return a;
-      if (lumioVip) {
-        var labels = e && (e.quality_labels || e.quality || e.item && (e.item.quality_labels || e.item.quality));
-        if (Array.isArray(labels)) return stelsQualityLabel(labels.reduce(function(max,label) { return Math.max(max, stelsQualityToValue(label)); },0));
-      }
       try {
         var n = stelsExtractMaxQualityFromAny(e && (e.quality || e.qualitys || e.item || e.url || ""), 0, "quality");
         if (n) return stelsQualityLabel((n = stelsClampSourceQualityValue(sourceTitle || "", n)));
@@ -29766,11 +29634,11 @@
         }),
           (a = Object.keys(n).length));
       } catch (e) {}
-      var r = vipFly && flyCatalog ? filter_find.voice.map(function(v) {
-        var tree = flyTrees[v.providerId], season = filter_find.season[choice.season];
-        if (!tree || !season) return 0;
-        return tree.filter(function(ep) { return Number(ep.season) === season.number && Number(ep.number) > 0; }).length;
-      }) : a ? t.map(function () { return a; }) : [];
+      var r = a
+        ? t.map(function () {
+            return a;
+          })
+        : [];
       (stelsLog("lampaua-voice-quality-filter-build", {
         source: sourceTitle,
         reason: e || "",
@@ -29813,7 +29681,6 @@
       );
     }
     function lampauaStartVoiceQualityPrefetch(e) {
-      if (lumioVip) return;
       var t = lampauaVoiceQualityCandidates();
       if (t.length) {
         var i = ++lampauaVoiceQualityRunId,
@@ -30335,12 +30202,11 @@
             e.title || e.text || (e.season ? "Сезон " + e.season + " / Серія " + (e.episode || a + 1) : select_title)),
           (e.info = e.info || e.voice_name || sourceTitle),
           (e.quality = e.quality || ""));
-        if (lumioVip && !e.quality && Array.isArray(e.quality_labels)) e.quality = stelsQualityLabel(e.quality_labels.reduce(function(max,label) { return Math.max(max, stelsQualityToValue(label)); },0));
         var n = 0;
         try {
           remoteOptions.sourceQualityHint &&
             (n = stelsExtractMaxQualityFromAny(
-              remote_quality_hint || (!lumioVip && current_source && current_source.name) || "",
+              remote_quality_hint || (current_source && current_source.name) || "",
               0,
               "quality"
             )) &&
@@ -30467,7 +30333,7 @@
                         },
                         function () {},
                         !1,
-                        { headers: addHeaders(lumioVip ? n.subtitles_call : void 0) }
+                        { headers: addHeaders() }
                       );
                     } catch (e) {
                       stelsLog("lampaua-subtitles-call-error", {
@@ -30481,8 +30347,8 @@
                     l.append(
                       '<div class="torrent-item__viewed">' + Lampa.Template.get("icon_star", {}, !0) + "</div>"
                     ));
-                } else if (!lumioVip) Lampa.Noty.show(Lampa.Lang.translate("stels_online_nolink"));
-              }, true));
+                } else Lampa.Noty.show(Lampa.Lang.translate("stels_online_nolink"));
+              }));
           }),
           component.append(l),
           component.contextmenu({
@@ -30492,7 +30358,7 @@
             hash_file: o,
             element: e,
             file:
-              lumioVip || component && component._stelsPrecheck && remoteOptions.sourceQualityHint
+              component && component._stelsPrecheck && remoteOptions.sourceQualityHint
                 ? null
                 : function (t) {
                     getFileUrl(e, function (i, a) {
@@ -30508,54 +30374,8 @@
         component.loading(!1),
         component.start(!0));
     }
-    function flyUrl(action, voice, season, episode) {
-      var q = ["card=" + encodeURIComponent(flyCatalog.movie.card), "voice=" + encodeURIComponent(voice)];
-      if (season) q.push("s=" + encodeURIComponent(season));
-      if (episode) q.push("e=" + encodeURIComponent(episode));
-      return remoteDirectUrl() + "/" + action + "?" + q.join("&");
-    }
-    function flyRender() {
-      if (!flyCatalog || !flyCatalog.voices.length) return component.empty(sourceTitle + ": озвучок не знайдено");
-      var voices = flyCatalog.voices, index = Math.min(Math.max(0, Number(choice.voice) || 0), voices.length - 1), v = voices[index], key = String(v.id);
-      choice.voice = index; choice.voice_name = v.name; choice.voice_url = flyUrl("tree", v.id);
-      if (!Object.prototype.hasOwnProperty.call(flyTrees, key)) { flyScope = key; return request(choice.voice_url); }
-      flyScope = "";
-      var episodes = flyTrees[key], seasons = [];
-      episodes.forEach(function(ep) { var n = Number(ep.season); if (n > 0 && seasons.indexOf(n) < 0) seasons.push(n); });
-      seasons.sort(function(a,b) { return a-b; });
-      // Keep real season indices for the selected translation, not an invented episode count.
-      choice.season = Math.min(Math.max(0, Number(choice.season) || 0), Math.max(0, seasons.length-1));
-      var season = seasons[choice.season];
-      filter_find.season = seasons.map(function(n) { return { title: n + " сезон", number: n }; });
-      filter_find.voice = voices.map(function(w,i) { return { title: w.name, url: flyUrl("tree", w.id), active: i === index, quality: w.qualityLabels || [], providerId: String(w.id) }; });
-      var rows = episodes.filter(function(ep) { return Number(ep.season) === season && Number(ep.number) > 0; }).map(function(ep) {
-        return {method:"call", url:flyUrl("resolve",v.id,season,ep.number), season:season, episode:Number(ep.number), title:ep.number + " серія" + (ep.name ? " — " + ep.name : ""), text:ep.number + " серія", voice_name:v.name, translate_voice:v.name, quality: "", quality_labels:v.qualityLabels || []};
-      });
-      component.saveChoice(choice); display(rows);
-    }
-    function flyParse(value) {
-      if (!vipFly || !value || typeof value !== "object") return false;
-      var c = value.catalog || value;
-      if (!c.movie || c.movie.card == null || !Array.isArray(c.voices) || !Array.isArray(c.episodes)) return false;
-      if (value.state && value.state !== "matched") { component.empty(sourceTitle + ": точного збігу не знайдено"); return true; }
-      if (flyScope && flyCatalog) { flyTrees[flyScope] = c.episodes; flyScope = ""; }
-      else {
-        flyCatalog = c; flyTrees = {};
-        c.voices = c.voices.filter(function(v) { return v && v.id != null && v.name; });
-        c.voices.forEach(function(v) {
-          if (c.availabilityComplete === false && String(c.defaultVoiceId) !== String(v.id)) return;
-          var rows = c.episodes.filter(function(ep) { return ep && (c.availabilityComplete === false || !Array.isArray(ep.voiceIds) || ep.voiceIds.map(String).indexOf(String(v.id)) >= 0); });
-          if (rows.length || c.availabilityComplete !== false) flyTrees[String(v.id)] = rows;
-        });
-      }
-      stelsLog("lumio-fly-catalog", { source:sourceTitle, voices:flyCatalog.voices.length, available_voice_trees:Object.keys(flyTrees).length });
-      flyRender(); return true;
-    }
     function parse(e) {
       var t = Lampa.Arrays.decodeJson(e, {});
-      if (lumioVip && t && t.rch) return component.empty(sourceTitle + ": сервер вимагає додаткове VIP RCH-підключення");
-      if (vipFly && t && t.state && t.state !== "matched") return component.empty(sourceTitle + ": точного збігу не знайдено");
-      if (vipFly && flyParse(t)) return;
       if ((Lampa.Arrays.isObject(e) && (e.rch || e.accsdb) && (t = e), t && t.accsdb))
         return component.empty(t.msg || "Access denied");
       if (t && t.rch && lumioKey && lumioSteps > 2) return component.empty(sourceTitle + ": RCH не підтвердив доступ");
@@ -30836,7 +30656,6 @@
     (wanted.length || (wanted = [norm(sourceTitle || "")]),
       (this.search = function (e, t, i) {
         if (lumioKey) { lumioEpoch++; lumioPage = ""; lumioSteps = 0; }
-        if (vipFly) { flyCatalog = null; flyTrees = {}; flyScope = ""; }
         ((select_title = (object = e).search || object.movie.title || object.movie.name || ""),
           component.loading(!0),
           i && i[0] && (i[0].url || i[0].link)
@@ -30866,10 +30685,6 @@
       }),
       (this.filter = function (e, t, i) {
         if (lumioKey) { lumioEpoch++; lumioSteps = 0; }
-        if (vipFly && flyCatalog && (t.stype === "voice" || t.stype === "season")) {
-          choice[t.stype] = i.index; if (t.stype === "voice") choice.season = 0;
-          component.loading(!0); flyRender(); setTimeout(component.closeFilter, 10); return;
-        }
         if (((choice[t.stype] = i.index), "voice" == t.stype)) {
           var a = filter_find.voice[i.index];
           if (a) {
@@ -30901,8 +30716,6 @@
       }),
       (this.destroy = function () {
         if (lumioKey) { lumioEpoch++; lumioPage = ""; }
-        if (vipAuth && vipAuth.abort) try { vipAuth.abort(); } catch (ignore) {}
-        vipAuth = null; vipLease = ""; vipBinding = ""; vipUntil = 0;
         (stelsStopSafePrecheck(), network.clear(), (current_videos = []));
       }));
   }
@@ -31588,9 +31401,6 @@
         { name: "kinoman", title: "Kinoman", source: stelsLumioSource(this, e, "kinoman"), search: !0, kp: !0, imdb: !0 },
         { name: "lumio-hdvb", title: "HDVB (Lumio)", source: stelsLumioSource(this, e, "lumio-hdvb"), search: !0, kp: !0, imdb: !0 },
         { name: "rutube", title: "Rutube", source: stelsLumioSource(this, e, "rutube"), search: !0, kp: !0, imdb: !0 },
-        { name: "lumio-alloha4k", title: "Alloha 4K", source: stelsLumioSource(this, e, "lumio-alloha4k"), search: !0, kp: !0, imdb: !0 },
-        { name: "lumio-hdrezka4k", title: "HDrezka 4K", source: stelsLumioSource(this, e, "lumio-hdrezka4k"), search: !0, kp: !0, imdb: !0 },
-        { name: "lumio-kinobase4k", title: "Kinobase 4K", source: stelsLumioSource(this, e, "lumio-kinobase4k"), search: !0, kp: !0, imdb: !0 },
         {
           name: "vkvideo",
           title: "VK Видео",
