@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.192",
+  var STELS_ONLINE_VERSION = "1.1.193",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -23227,7 +23227,9 @@
               ms: Date.now() - p,
               net: L()
             }),
-              o + 1 < l.length ? k(t, i, a, n, r, o + 1, l) : r(e, m));
+              ("Vokino" === s && "video" === t && e && (401 === Number(e.status) || 403 === Number(e.status)))
+                ? r(e, m)
+                : o + 1 < l.length ? k(t, i, a, n, r, o + 1, l) : r(e, m));
           }
         ));
     }
@@ -23492,6 +23494,10 @@
           source: s,
           video_id: /^-?\d+(?:_\d+)?$/.test(String(t.data_id)) ? String(t.data_id) : "[non-numeric]",
           video_id_type: typeof t.data_id,
+          cvh_id: t.media && t.media.cvhId != null ? String(t.media.cvhId).slice(0, 100) : "",
+          cvh_id_type: typeof (t.media && t.media.cvhId),
+          vk_id: t.media && t.media.vkId != null ? String(t.media.vkId).slice(0, 100) : "",
+          id_field: "vkId",
           route: "video/<id>?pub=12&aggr=kp",
           media_keys: Object.keys(t.media || {}).slice(0, 40)
         });
@@ -23543,6 +23549,11 @@
           } else a();
         },
         function (e, t) {
+          if ("Vokino" === s) {
+            var status = Number(e && e.status) || 0;
+            stelsLog("vokino-video-failed", { source: s, status: status, authorization_denied: status === 401 || status === 403 });
+            return a(status === 401 || status === 403 ? "Vokino: API відмовив у доступі (HTTP " + status + ")" : "Vokino: не вдалося отримати відео" + (status ? " (HTTP " + status + ")" : ""));
+          }
           a();
         }
       );
@@ -23880,8 +23891,8 @@
                     o.append('<div class="torrent-item__viewed">' + Lampa.Template.get("icon_star", {}, !0) + "</div>"),
                     Lampa.Storage.set("online_view", i));
                 },
-                function () {
-                  ((a.loading = !1), Lampa.Noty.show(Lampa.Lang.translate("stels_online_nolink")));
+                function (message) {
+                  ((a.loading = !1), Lampa.Noty.show("Vokino" === s && message ? message : Lampa.Lang.translate("stels_online_nolink")));
                 }
               ));
           }),
@@ -23904,8 +23915,8 @@
                     audio_tracks: !1
                   });
                 },
-                function () {
-                  Lampa.Noty.show(Lampa.Lang.translate("stels_online_nolink"));
+                function (message) {
+                  Lampa.Noty.show("Vokino" === s && message ? message : Lampa.Lang.translate("stels_online_nolink"));
                 }
               );
             }
