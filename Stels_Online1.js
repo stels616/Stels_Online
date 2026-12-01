@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.195",
+  var STELS_ONLINE_VERSION = "1.1.196",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -402,6 +402,8 @@
           return String.fromCharCode(parseInt(t, 16));
         });
       } catch (e) {}
+      var exact = t.trim().match(/^(\d{3,4})p$/i);
+      if (exact && +exact[1] >= 144 && +exact[1] <= 4320) return +exact[1];
       var i = 0,
         a = t.toLowerCase();
       return (
@@ -685,7 +687,7 @@
         a++
       ) {
         var n = i[a];
-        if (n) {
+        if (n && !stelsVeoVeoNativeRow(n)) {
           var r = String(n.textContent || "").trim();
           if (r) {
             var o = stelsVoiceCompareText(r);
@@ -722,7 +724,7 @@
         a++
       ) {
         var n = i[a];
-        if (n) {
+        if (n && !stelsVeoVeoNativeRow(n)) {
           var r = String(n.textContent || "").trim();
           if (/^\s*\d+\s*\/\s*K\s+\S/i.test(r) || /^\s*K\s+\S/i.test(r)) {
             var o = stelsVoiceCompareText(stelsCleanVoiceDisplayText(r));
@@ -1131,6 +1133,28 @@
     }
   }
   var stelsNativeAudioPlayback = null;
+  // Keep the native audio menu independent of the generic translation-map decorator.
+  function stelsVeoVeoNativeRow(row) {
+    return !!(row && ((row.closest && row.closest('[data-stels-veoveo-native-row="1"]')) || (row.querySelector && row.querySelector('[data-stels-veoveo-native-row="1"]'))));
+  }
+  function stelsVeoVeoCleanAudioName(value) {
+    return stelsCleanVoiceDisplayText(value)
+      .replace(/^(?:(?:\d+\s*\/\s*)|(?:(?:\d{3,4}\s*p|[248]\s*k|HLS)\s+))+/i, "")
+      .replace(/(?:\s+[EeЕе]\d+)+\s*$/i, "").trim();
+  }
+  function stelsVeoVeoResolutionTier(width, height) {
+    width = +width || 0; height = +height || 0;
+    if (height < 144 || height > 4320) return 0;
+    // Cinemascope encodes may omit black bars. Use width only for wide frames.
+    if (width && width / height >= 1.6 && width / height <= 3.0) {
+      if (width >= 7680) return 4320;
+      if (width >= 3840) return Math.max(height, 2160);
+      if (width >= 2560) return Math.max(height, 1440);
+      if (width >= 1920) return Math.max(height, 1080);
+      if (width >= 1280) return Math.max(height, 720);
+    }
+    return height;
+  }
   function stelsDecorateVeoVeoAudioMenu() {
     try {
       var data = Lampa.Player.playdata && Lampa.Player.playdata(), meta = data && data._stels_native_audio;
@@ -1141,24 +1165,42 @@
         var menu = menus[mi], head = menu.querySelector(".selectbox__title,.selectbox__head,.selectbox__header,.selectbox-title,.modal__title,.player-menu__title,.player-settings__title");
         if (!head || !/^(?:аудіодоріжки|аудиодорожки|звукові доріжки|audio tracks?|audio)$/i.test(String(head.textContent || "").trim())) continue;
         var quality = meta.quality || "";
-        if (!quality) { var video = document.querySelector("video"); if (video && video.videoHeight > 0) quality = stelsQualityLabel(video.videoHeight); }
+        if (!quality) {
+          var video = document.querySelector("video");
+          if (video && video.videoHeight > 0) quality = stelsQualityLabel(stelsVeoVeoResolutionTier(video.videoWidth, video.videoHeight));
+        }
+        var episodes = parseInt(meta.episodes,10) || 0;
         var rows = menu.querySelectorAll(".selectbox-item,.selectbox__item,.selector__item,.player-menu__item,.player-settings__item");
         for (var ri=0; ri<rows.length; ri++) {
           var row = rows[ri];
-          if (row.querySelector(".stels-online-voice-quality-prefix")) continue;
-          var episodeSpan = row.querySelector(".stels-online-voice-episode-suffix");
-          var walker = document.createTreeWalker(row,NodeFilter.SHOW_TEXT,null), node, target = null;
+          // The inner row owns the label; do not decorate a container of rows.
+          if (row.querySelector(".selectbox-item,.selectbox__item,.selector__item,.player-menu__item,.player-settings__item")) continue;
+          var marker = row.querySelector('[data-stels-veoveo-native-label="1"]');
+          if (marker) {
+            var qs = marker.querySelector(".stels-online-voice-quality-prefix"), es = marker.querySelector(".stels-online-voice-episode-suffix");
+            if (qs && qs.textContent !== (quality ? quality + " " : "")) qs.textContent = quality ? quality + " " : "";
+            if (es && es.textContent !== (episodes ? " E" + episodes : "")) es.textContent = episodes ? " E" + episodes : "";
+            continue;
+          }
+          var walker = document.createTreeWalker(row,NodeFilter.SHOW_TEXT,null), node, target = null, nodes = [];
           while ((node=walker.nextNode())) {
-            if (episodeSpan && episodeSpan.contains(node)) continue;
-            var raw=String(node.nodeValue || "");
-            if (/^\s*\d+\s*\/\s*$/.test(raw)) { node.nodeValue=""; continue; }
-            if (/^\s*\d+\s*\/\s*/.test(raw)) node.nodeValue=raw.replace(/^\s*\d+\s*\/\s*/,"");
-            if (String(node.nodeValue || "").trim() && (!target || node.nodeValue.length>target.nodeValue.length)) target=node;
+            var raw=String(node.nodeValue || ""), clean=stelsVeoVeoCleanAudioName(raw);
+            if (!clean || /^(?:[✓✔]|\d+\s*\/|(?:\d{3,4}p|[248]K|HLS)|[EeЕе]\d+)$/i.test(clean)) { if (raw.trim() && !/[✓✔]/.test(raw)) nodes.push(node); continue; }
+            if (!target || clean.length > stelsVeoVeoCleanAudioName(target.nodeValue).length) target=node;
           }
           if (!target) continue;
-          var clean=stelsStripVoiceEpisodeSuffix(stelsStripVoiceQuality(stelsCleanVoiceDisplayText(target.nodeValue)));
-          var display=stelsVoiceDisplayName(clean,quality,episodeSpan ? 0 : meta.episodes || 0);
-          if (target.nodeValue !== display) target.nodeValue=display;
+          var name = stelsVeoVeoCleanAudioName(target.nodeValue);
+          if (!name) continue;
+          row.setAttribute("data-stels-veoveo-native-row", "1");
+          nodes.forEach(function(n) { if (n.nodeValue) n.nodeValue = ""; });
+          var label = document.createElement("span"), q = document.createElement("span"), ep = document.createElement("span");
+          label.setAttribute("data-stels-veoveo-native-label", "1");
+          q.className = "stels-online-voice-quality-prefix";
+          q.textContent = quality ? quality + " " : "";
+          ep.className = "stels-online-voice-episode-suffix";
+          ep.textContent = episodes ? " E" + episodes : "";
+          label.appendChild(q); label.appendChild(document.createTextNode(name)); label.appendChild(ep);
+          target.parentNode.replaceChild(label,target);
         }
       }
     } catch(err) {}
@@ -1167,10 +1209,10 @@
     var t = { reason: e || "", rows: 0, colored: 0, errors: [] };
     try {
       if (
-        (stelsPatchVisibleVoiceQualityFromMap(e || "colorize"),
-        stelsPatchBroken4KVoiceRows(e || "colorize"),
-        stelsInstallVoiceQualityColorStyle(),
+        (stelsInstallVoiceQualityColorStyle(),
         stelsDecorateVeoVeoAudioMenu(),
+        stelsPatchVisibleVoiceQualityFromMap(e || "colorize"),
+        stelsPatchBroken4KVoiceRows(e || "colorize"),
         !document.querySelectorAll)
       )
         return t;
@@ -1183,7 +1225,7 @@
         a++
       ) {
         var n = i[a];
-        if (n) {
+        if (n && !stelsVeoVeoNativeRow(n)) {
           try {
             stelsRemoveVoiceRowServiceNoise(n);
           } catch (e) {}
@@ -28531,7 +28573,8 @@
       if (v == null || typeof v === "boolean") return 0;
       if (typeof v === "number") return v >= 144 && v <= 4320 ? v : 0;
       var str = String(v).trim().replace(/\u200b/g, ""), m = str.match(/^(?:\d{3,5}\s*[x×]\s*)?(144|240|360|480|540|576|720|900|1080|1440|2160|4320)(?:p)?$/i);
-      return m ? +m[1] : stelsQualityToValue(str);
+      var custom = str.match(/^(\d{3,4})p$/i);
+      return m ? +m[1] : custom && +custom[1] >= 144 && +custom[1] <= 4320 ? +custom[1] : stelsQualityToValue(str);
     }
     function remoteQualityMetadata(v, depth) {
       if (!v || depth > 4) return 0;
@@ -28549,8 +28592,11 @@
       if (!/^\s*#EXTM3U(?:\s|$)/i.test(text)) return 0;
       text.split(/\r?\n/).forEach(function(line) {
         if (!/^\s*#EXT-X-STREAM-INF:/i.test(line)) return;
-        var m = line.match(/\bRESOLUTION\s*=\s*\d+\s*x\s*(\d+)/i);
-        if (m && +m[1] >= 144 && +m[1] <= 4320) max = Math.max(max, +m[1]);
+        var m = line.match(/\bRESOLUTION\s*=\s*(\d+)\s*x\s*(\d+)/i);
+        if (m && +m[2] >= 144 && +m[2] <= 4320) {
+          var q = norm(sourceTitle) === "veoveo" ? stelsVeoVeoResolutionTier(+m[1], +m[2]) : +m[2];
+          max = Math.max(max, q);
+        }
       });
       return max;
     }
@@ -32701,7 +32747,7 @@
                 if (o.length) {
                   var s = o.map(function (e, t) {
                     return {
-                      title: String((e && (e.language || e.name || e.title || e.voice)) || "Аудіодоріжка " + (t + 1)),
+                      title: stelsVoiceDisplayName(stelsVeoVeoCleanAudioName(String((e && (e.language || e.name || e.title || e.voice)) || "Аудіодоріжка " + (t + 1))), (r._stels_native_audio || {}).quality || "", (r._stels_native_audio || {}).episodes || 0),
                       index: t,
                       selected: !(!e || !e.selected),
                       voiceover: e
