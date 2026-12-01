@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.192",
+  var STELS_ONLINE_VERSION = "1.1.194",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -474,7 +474,7 @@
       .trim();
   }
   function stelsHasVoiceEpisodeSuffix(e) {
-    return /[\s\u00a0]+[EeЕе]\d+\s*$/i.test(String(null == e ? "" : e));
+    return /(?:^|[\s\u00a0]+)[EeЕе]\d+\s*$/i.test(String(null == e ? "" : e));
   }
   function stelsVoiceQualityLabelFromAny(e) {
     var t = 0;
@@ -1061,6 +1061,7 @@
       )
         return !1;
       var i = (e.nodeValue || "").match(/^(\s*(?:(?:\d+\s*\/\s*)?))([\s\S]*?)([\s\u00a0]+[EeЕе]\d+)\s*$/i);
+      if (!i && /^\s*[EeЕе]\d+\s*$/i.test(e.nodeValue || "")) i = [e.nodeValue, "", "", e.nodeValue];
       if (!i) return !1;
       var a = i[1] || "",
         n = i[2] || "",
@@ -1212,6 +1213,11 @@
                 )
                   f.push(m);
                 for (var v = 0; v < f.length; v++) stelsWrapVoiceQualityTextNode(f[v]) && t.colored++;
+                if (!n.querySelector(".stels-online-voice-episode-suffix") && stelsHasVoiceEpisodeSuffix(n.textContent)) {
+                  var epWalker = document.createTreeWalker(n, NodeFilter.SHOW_TEXT, null), epNode, epNodes = [];
+                  while ((epNode = epWalker.nextNode())) if (stelsHasVoiceEpisodeSuffix(epNode.nodeValue)) epNodes.push(epNode);
+                  epNodes.forEach(function (node) { if (stelsWrapVoiceEpisodeSuffixNode(node)) t.colored++; });
+                }
               } else {
                 if (!stelsHasVoiceEpisodeSuffix(r)) continue;
                 t.rows++;
@@ -28483,6 +28489,11 @@
       lampauaVoiceQualityPending = {},
       lampauaVoiceQualityRunId = 0;
     var lumioKey = remoteOptions.lumioKey || "", lumioEpoch = 0, lumioPage = "", lumioSteps = 0;
+    function lumioQualityFix() { return lumioKey === "videohub" || lumioKey === "lumio-hdvb"; }
+    function lumioRowQuality(row) {
+      if (!row) return 0;
+      return Math.max.apply(Math, [row.quality, row.qualitys, row.qualities, row.resolution, row.height, row.text, row.title, row.info, row.url, row.stream, row.file].map(function(v) { return stelsExtractMaxQualityFromAny(v, 0, "quality"); }));
+    }
     function remoteDirectUrl() {
       if (remoteOptions.directUrl) return remoteOptions.directUrl;
       var e = remoteOptions.directPath || remoteOptions.directBalanser || "";
@@ -29505,6 +29516,11 @@
       (n || "call" == e.method || (n = isRealStreamValue(e.stream) ? e.stream : e.url || ""),
         (!0 !== n && !1 !== n) || (n = ""),
         a && "object" == typeof a && (n = component.getDefaultQuality(a, n)));
+      if (lumioQualityFix()) {
+        var q = Math.max(lumioRowQuality(t), lumioRowQuality(i), lumioRowQuality(e));
+        if (q && n && typeof n === "string" && (!a || typeof a !== "object")) { a = {}; a[stelsQualityLabel(q)] = n; }
+        if (q) lampauaRememberVoiceQuality(e.voice_name || choice.voice_name, e.season || 0, stelsQualityLabel(q));
+      }
       var o = {
         url: (n = lampauaNormalizeMirageUrl(n || "")),
         quality: component.renameQualityMap(a),
@@ -29553,6 +29569,7 @@
       return lampauaIsRezka720() || !!remoteOptions.voiceFromSimilar || lampauaIsMovieVoiceFilterSource();
     }
     function lampauaVoiceQualityEnabled() {
+      if (lumioQualityFix()) return true;
       var e = norm(sourceTitle || ""),
         t = ["rezka720", "uakino", "uafilmme", "klonfun", "batkomakhno", "iremux", "veoveo"];
       return (
@@ -29594,11 +29611,11 @@
         a = lampauaVoiceQualityCache[i] || "";
       if (a) return a;
       try {
-        var n = stelsExtractMaxQualityFromAny(e && (e.quality || e.qualitys || e.item || e.url || ""), 0, "quality");
+        var n = lumioQualityFix() ? Math.max(lumioRowQuality(e), lumioRowQuality(e && e.item)) : stelsExtractMaxQualityFromAny(e && (e.quality || e.qualitys || e.item || e.url || ""), 0, "quality");
         if (n) return stelsQualityLabel((n = stelsClampSourceQualityValue(sourceTitle || "", n)));
       } catch (e) {}
       try {
-        if (lampauaVoiceQualityEnabled()) {
+        if (lampauaVoiceQualityEnabled() && !lumioQualityFix()) {
           var r = stelsExtractMaxQualityFromAny(remote_quality_hint || sourceTitle || "", 0, "quality");
           if (r) return stelsQualityLabel(r);
         }
@@ -30128,7 +30145,7 @@
         (stelsScheduleVoiceQualityColor("lampaua-player-voiceovers"),
         filter_find.voice.map(function (i, a) {
           var n = i.title || "Voice " + (a + 1),
-            r = stelsVoiceDisplayName(n, lampauaVoiceQualityLabel(i, a));
+            r = stelsVoiceDisplayName(n, lampauaVoiceQualityLabel(i, a), Object.keys((current_videos || []).reduce(function (acc, row) { var ep = parseInt(row && (row.episode || row.e), 10); if (ep > 0) acc[ep] = true; return acc; }, {})).length);
           return {
             language: r,
             name: r,
@@ -30189,6 +30206,7 @@
     }
     function display(e) {
       ((current_videos = e || []), component.reset());
+      var qualityEpoch = lumioEpoch, qualityCards = [];
       var t = Lampa.Storage.cache("online_view", 5e3, []),
         i = component.getLastEpisode(current_videos);
       (current_videos.forEach(function (e, a) {
@@ -30235,7 +30253,12 @@
           ),
           s = Lampa.Timeline.view(r);
         e.timeline = s;
+        if (lumioQualityFix()) {
+          var q = lumioRowQuality(e);
+          if (q) { e.quality = stelsQualityLabel(q); lampauaRememberVoiceQuality(e.voice_name, e.season || 0, e.quality); }
+        }
         var l = Lampa.Template.get("stels_online", e);
+        if (lumioQualityFix()) qualityCards.push({ row: e, card: l });
         try {
           var c = Math.max(
             stelsExtractMaxQualityFromAny(e.quality, 0, "quality"),
@@ -30358,7 +30381,7 @@
             hash_file: o,
             element: e,
             file:
-              component && component._stelsPrecheck && remoteOptions.sourceQualityHint
+              component && component._stelsPrecheck && remoteOptions.sourceQualityHint && !lumioQualityFix()
                 ? null
                 : function (t) {
                     getFileUrl(e, function (i, a) {
@@ -30369,6 +30392,25 @@
           }));
       }),
         lampauaRenderFilter("display"),
+        lumioQualityFix() && !component._stelsPrecheck && (function nextQualityCard(index) {
+          if (qualityEpoch !== lumioEpoch || current_videos !== e || index >= qualityCards.length) return;
+          var entry = qualityCards[index], row = entry.row;
+          function next() { setTimeout(function() { nextQualityCard(index + 1); }, 100); }
+          if (lumioRowQuality(row)) return next();
+          getFileUrl(row, function(data, extra) {
+            if (qualityEpoch !== lumioEpoch || current_videos !== e) return;
+            var q = Math.max(lumioRowQuality(data), lumioRowQuality(extra));
+            if (q) {
+              row.quality = stelsQualityLabel(q);
+              entry.card.attr("data-stels-quality-value", q).attr("data-stels-quality-label", row.quality);
+              entry.card.find(".online__quality").prepend($("<span></span>").text(row.quality + " "));
+              lampauaRememberVoiceQuality(row.voice_name, row.season || 0, row.quality);
+              stelsUpdateSourceQualityFromRenderedCard(entry.card);
+              lampauaRenderFilter("episode-quality-ready");
+            }
+            next();
+          });
+        })(0),
         (component && component._stelsPrecheck && remoteOptions.sourceQualityHint) ||
           lampauaStartVoiceQualityPrefetch("display"),
         component.loading(!1),
@@ -30459,7 +30501,7 @@
           if (s.length) {
             if (o.length) {
               filter_find.voice = o.map(function (e) {
-                return { title: e.text, url: e.url, active: e.active };
+                return { title: e.text, url: e.url, active: e.active, quality: lumioQualityFix() ? stelsQualityLabel(lumioRowQuality(e)) : undefined };
               });
               var c = o.filter(function (e) {
                 return e.active;
@@ -30585,7 +30627,7 @@
               if (lumioKey && r.every(function(row) { return row && row.url && row.method === "link" && !row.episode; }) &&
                   !r.some(function(row) { return row.season || /(?:сезон|season)/i.test(row.text || ""); }) &&
                   (object.movie.name || object.movie.media_type === "tv")) {
-                filter_find.voice = r.map(function(row) { return { title: row.text || row.title || sourceTitle, url: row.url }; });
+                filter_find.voice = r.map(function(row) { return { title: row.text || row.title || sourceTitle, url: row.url, quality: lumioQualityFix() ? stelsQualityLabel(lumioRowQuality(row)) : undefined }; });
                 var lv = filter_find.voice[choice.voice] || filter_find.voice[0];
                 choice.voice = filter_find.voice.indexOf(lv); choice.voice_name = lv.title; choice.voice_url = lv.url;
                 return request(lv.url);
