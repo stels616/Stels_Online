@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.196",
+  var STELS_ONLINE_VERSION = "1.1.197",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -259,12 +259,30 @@
     STELS_SOURCES_ORDER_KEY = "stels_online_sources_order",
     STELS_WATCH_HISTORY_KEY = "stels_online_watch_history",
     STELS_WATCH_HISTORY_MAX = 300,
+    STELS_SOURCE_DEFAULTS_KEY = "stels_online_sources_defaults_197",
+    STELS_DEFAULT_ENABLED_SOURCES = ["uafilms-tortuga", "uafilms-ashdi", "uafilms-zetvideo", "uaflix", "uakinoax", "uaserials", "uafilm", "kinotron", "eneyida", "videohub", "veoveo", "fanserials", "kinoman", "vkvideo", "lumio-zetflix", "rutube", "zetflixnet", "collaps", "lumio-hdvb", "zerx", "vkmovie"],
     STELS_REQUESTED_SOURCE_NAMES = [
+      "uafilms-tortuga",
+      "uafilms-ashdi",
+      "uafilms-zetvideo",
       "uaflix",
+      "uakinoax",
       "uaserials",
       "uafilm",
       "kinotron",
-      "uakinoax",
+      "eneyida",
+      "videohub",
+      "veoveo",
+      "fanserials",
+      "kinoman",
+      "vkvideo",
+      "lumio-zetflix",
+      "rutube",
+      "zetflixnet",
+      "collaps",
+      "lumio-hdvb",
+      "zerx",
+      "vkmovie",
       "rezka720",
       "makhno",
       "filmix",
@@ -273,12 +291,8 @@
       "fxapi",
       "getstv",
       "zetflixdb",
-      "zetflixnet",
-      "collaps",
       "hdvb",
-      "eneyida",
       "kinoukr",
-      "zerx",
       "zerx4k",
       "kinotochka",
       "iremux",
@@ -289,19 +303,7 @@
       "vokino",
       "pidtor",
       "iptvonline",
-      "veoveo",
-      "tartuga",
-      "vkmovie",
-      "vkvideo",
-      "videohub",
-      "lumio-zetflix",
-      "kinoman",
-      "lumio-hdvb",
-      "rutube",
-      "fanserials",
-      "uafilms-ashdi",
-      "uafilms-tortuga",
-      "uafilms-zetvideo"
+      "tartuga"
     ],
     STELS_SOURCE_TITLES = {
       uaflix: "UAflix",
@@ -461,18 +463,18 @@
     var i = stelsSourceQualityCap(e);
     return i && t > i ? i : t;
   }
-  var STELS_VOICE_QUALITY_RE = /^(?:8K|4K|2K|4320p|2160p|1440p|1080p|900p|720p|576p|540p|480p|360p|240p|144p|HLS)$/i,
+  var STELS_VOICE_QUALITY_RE = /^(?:8K|4K|2K|\d{3,4}p|HLS)$/i,
     stelsVoiceQualityColorObserver = null,
-    stelsVoiceQualityColorTimer = 0;
+    stelsVoiceQualityColorTimer = 0, stelsVoiceQualityScheduled = {};
   function stelsVoiceQualityPrefix(e) {
     var t = String(null == e ? "" : e)
       .trim()
-      .match(/^(8K|4K|2K|4320p|2160p|1440p|1080p|900p|720p|576p|540p|480p|360p|240p|144p|HLS)(?:\s+|$)/i);
+      .match(/^(8K|4K|2K|\d{3,4}p|HLS)(?:\s+|$)/i);
     return t ? t[1] : "";
   }
   function stelsStripVoiceQuality(e) {
     return String(null == e ? "" : e)
-      .replace(/^\s*(?:8K|4K|2K|4320p|2160p|1440p|1080p|900p|720p|576p|540p|480p|360p|240p|144p|HLS)\s+/i, "")
+      .replace(/^(?:\s*(?:8K|4K|2K|\d{3,4}p|HLS)\s+)+/i, "")
       .trim();
   }
   function stelsHasVoiceEpisodeSuffix(e) {
@@ -638,43 +640,53 @@
     }
     return t;
   }
-  function stelsPatchTextNodeWithDisplay(e, t) {
+  function stelsPatchTextNodeWithDisplay(row, display) {
     try {
-      if (!e || !t || !document.createTreeWalker) return !1;
-      try {
-        stelsRemoveVoiceRowServiceNoise(e);
-      } catch (e) {}
-      for (
-        var i,
-          a = document.createTreeWalker(e, NodeFilter.SHOW_TEXT, {
-            acceptNode: function (e) {
-              if (!e || !e.nodeValue || !String(e.nodeValue).trim()) return NodeFilter.FILTER_REJECT;
-              var t = e.parentNode;
-              return t &&
-                t.classList &&
-                (t.classList.contains("stels-online-voice-quality-prefix") ||
-                  t.classList.contains("stels-zetflixnet-voice-quality-prefix") ||
-                  t.classList.contains("stels-online-voice-episode-suffix"))
-                ? NodeFilter.FILTER_REJECT
-                : NodeFilter.FILTER_ACCEPT;
-            }
-          }),
-          n = null;
-        (i = a.nextNode());
-      ) {
-        var r = String(i.nodeValue || "").trim();
-        if (/^[pk]\s+/i.test(r)) {
-          n = i;
-          break;
-        }
-        (!n || String(i.nodeValue || "").length > String(n.nodeValue || "").length) && (n = i);
+      if (!row || !display || !document.createTreeWalker || stelsVeoVeoNativeRow(row)) return false;
+      var qualitySelector = ".stels-online-voice-quality-prefix,.stels-zetflixnet-voice-quality-prefix";
+      var episodeSelector = ".stels-online-voice-episode-suffix";
+      var quality = stelsVoiceQualityPrefix(display), episode = String(display).match(/(?:^|\s)([EeЕе]\d+)\s*$/i);
+      episode = episode ? episode[1] : "";
+      var name = stelsStripVoiceEpisodeSuffix(stelsStripVoiceQuality(stelsCleanVoiceDisplayText(display)));
+      if (!name || (!quality && !episode)) return false;
+      var q = row.querySelector(qualitySelector), ep = row.querySelector(episodeSelector);
+      // Do not touch already-correct DOM: the observer and asynchronous quality prefetch can call this repeatedly.
+      var clean = function(v) { return String(v || "").replace(/[✓✔]/g, " ").replace(/\s+/g, " ").trim(); };
+      var desired = [quality, name, episode].filter(Boolean).join(" ");
+      if (clean(row.textContent) === desired && (!quality || q) && (!episode || ep)) return false;
+      var walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT, null), node, target = null;
+      while ((node = walker.nextNode())) {
+        if (!node.parentNode || (node.parentNode.closest && node.parentNode.closest(qualitySelector + "," + episodeSelector))) continue;
+        var raw = String(node.nodeValue || "").trim();
+        if (!raw || /^[✓✔]$/.test(raw)) continue;
+        if (stelsVoiceCompareText(raw) === stelsVoiceCompareText(name)) { target = node; break; }
+        if (/^[pk]\s+/i.test(raw) && stelsVoiceCompareText(raw) === stelsVoiceCompareText(name)) { target = node; break; }
       }
-      return !!n && ((n.nodeValue = t), !0);
-    } catch (e) {
-      return !1;
-    }
+      if (!target) return false;
+      var changed = false, fragment = document.createDocumentFragment();
+      // Existing badges retain their DOM identity, style and placement.
+      if (q && quality && q.textContent.trim() !== quality) { q.textContent = quality; changed = true; }
+      if (ep && episode && ep.textContent.trim() !== episode) { ep.textContent = " " + episode; changed = true; }
+      var plain = (q && quality ? " " : "") + name;
+      // Keep already-known badges when a partial update temporarily lacks metadata.
+      if (q && !quality) plain = " " + name;
+      if (quality && !q) {
+        q = document.createElement("span"); q.className = "stels-online-voice-quality-prefix"; q.textContent = quality;
+        fragment.appendChild(q); plain = " " + name;
+      }
+      fragment.appendChild(document.createTextNode(plain));
+      if (episode && !ep) {
+        ep = document.createElement("span"); ep.className = "stels-online-voice-episode-suffix"; ep.textContent = " " + episode;
+        fragment.appendChild(ep);
+      }
+      if (fragment.childNodes.length > 1) { target.parentNode.replaceChild(fragment, target); changed = true; }
+      else if (target.nodeValue !== plain) { target.nodeValue = plain; changed = true; }
+      return changed;
+    } catch (err) { return false; }
   }
   function stelsPatchVisibleVoiceQualityFromMap(e) {
+    var activeSource = "";
+    try { activeSource = stelsNormalizeSourceKey(Lampa.Storage.get("stels_online_balanser", "")); } catch (err) {}
     var t = { reason: e || "", rows: 0, patched: 0, map: (stelsVoiceQualityDisplayMap || []).length, errors: [] };
     try {
       if (!document.querySelectorAll || !stelsVoiceQualityDisplayMap || !stelsVoiceQualityDisplayMap.length) return t;
@@ -694,7 +706,7 @@
             if (o)
               for (var s = 0; s < stelsVoiceQualityDisplayMap.length; s++) {
                 var l = stelsVoiceQualityDisplayMap[s];
-                if (l && l.compare && l.display && o === l.compare) {
+                if (l && l.compare && l.display && o === l.compare && (!activeSource || !l.source || stelsNormalizeSourceKey(l.source) === activeSource)) {
                   (t.rows++, stelsPatchTextNodeWithDisplay(n, l.display) && t.patched++);
                   break;
                 }
@@ -1101,7 +1113,7 @@
       )
         return !1;
       var i = (e.nodeValue || "").match(
-        /^(\s*(?:(?:\d+\s*\/\s*)?))(8K|4K|2K|4320p|2160p|1440p|1080p|900p|720p|576p|540p|480p|360p|240p|144p|HLS)(\s+)([\s\S]*)$/i
+        /^(\s*(?:(?:\d+\s*\/\s*)?))(8K|4K|2K|\d{3,4}p|HLS)(\s+)([\s\S]*)$/i
       );
       if (!i) return !1;
       var a = i[1] || "",
@@ -1266,7 +1278,7 @@
               for (var p = 0; p < u.length; p++) stelsWrapVoiceEpisodeSuffixNode(u[p]) && t.colored++;
             } else if (!o)
               if (
-                /^(?:(?:\d+\s*\/\s*)?)(?:8K|4K|2K|4320p|2160p|1440p|1080p|900p|720p|576p|540p|480p|360p|240p|144p|HLS)\s+/i.test(
+                /^(?:(?:\d+\s*\/\s*)?)(?:8K|4K|2K|\d{3,4}p|HLS)\s+/i.test(
                   r
                 )
               ) {
@@ -1277,7 +1289,7 @@
                       acceptNode: function (e) {
                         return e &&
                           e.nodeValue &&
-                          /^\s*(?:(?:\d+\s*\/\s*)?)(?:8K|4K|2K|4320p|2160p|1440p|1080p|900p|720p|576p|540p|480p|360p|240p|144p|HLS)\s+/i.test(
+                          /^\s*(?:(?:\d+\s*\/\s*)?)(?:8K|4K|2K|\d{3,4}p|HLS)\s+/i.test(
                             e.nodeValue
                           )
                           ? NodeFilter.FILTER_ACCEPT
@@ -1321,6 +1333,7 @@
       try {
         stelsLog("global-voice-quality-colorize", t);
       } catch (e) {}
+    try { if (stelsVoiceQualityColorObserver) stelsVoiceQualityColorObserver.takeRecords(); } catch (err) {}
     return t;
   }
   function stelsInstallVoiceQualityColorObserver() {
@@ -1347,7 +1360,9 @@
       (stelsInstallVoiceQualityColorStyle(),
         stelsInstallVoiceQualityColorObserver(),
         (STELS_LOW_END ? [200, 1e3] : [40, 160, 450, 900, 1600]).forEach(function (t) {
-          setTimeout(function () {
+          if (stelsVoiceQualityScheduled[t]) return;
+          stelsVoiceQualityScheduled[t] = setTimeout(function () {
+            delete stelsVoiceQualityScheduled[t];
             stelsColorizeVoiceQualityRows((e || "schedule") + "-" + t);
           }, t);
         }));
@@ -1379,15 +1394,32 @@
   function stelsNormalizeSourceKey(e) {
     return (null == e ? "" : String(e)).trim().toLowerCase();
   }
-  function stelsGetHiddenSources() {
+  function stelsDefaultHiddenSources() {
+    return STELS_REQUESTED_SOURCE_NAMES.filter(function(key) {
+      return STELS_DEFAULT_ENABLED_SOURCES.indexOf(key) === -1;
+    });
+  }
+  function stelsEnsureSourceDefaults() {
     try {
-      var e = Lampa.Storage.get(STELS_SOURCES_HIDE_KEY, []);
-      return Array.isArray(e) ? e.map(stelsNormalizeSourceKey).filter(Boolean) : [];
+      var applied = Lampa.Storage.get(STELS_SOURCE_DEFAULTS_KEY, false);
+      if (applied === true || applied === "true" || applied === 1 || applied === "1") return;
+      Lampa.Storage.set(STELS_SOURCES_ORDER_KEY, STELS_REQUESTED_SOURCE_NAMES.slice());
+      Lampa.Storage.set(STELS_SOURCES_HIDE_KEY, stelsDefaultHiddenSources());
+      Lampa.Storage.set(STELS_SOURCE_DEFAULTS_KEY, true);
+      stelsLog("sources-defaults-197-applied", { enabled: STELS_DEFAULT_ENABLED_SOURCES.slice(), hidden: stelsDefaultHiddenSources() });
+    } catch (err) {}
+  }
+  function stelsGetHiddenSources() {
+    stelsEnsureSourceDefaults();
+    try {
+      var e = Lampa.Storage.get(STELS_SOURCES_HIDE_KEY, stelsDefaultHiddenSources());
+      return Array.isArray(e) ? e.map(stelsNormalizeSourceKey).filter(Boolean) : stelsDefaultHiddenSources();
     } catch (e) {
-      return [];
+      return stelsDefaultHiddenSources();
     }
   }
   function stelsSetHiddenSources(e) {
+    stelsEnsureSourceDefaults();
     try {
       var t = [];
       ((e || []).forEach(function (e) {
@@ -1398,6 +1430,7 @@
     } catch (e) {}
   }
   function stelsGetSourceOrder() {
+    stelsEnsureSourceDefaults();
     var e = STELS_REQUESTED_SOURCE_NAMES.map(stelsNormalizeSourceKey).filter(Boolean),
       t = [];
     try {
@@ -1413,6 +1446,7 @@
     return (t.forEach(a), e.forEach(a), i);
   }
   function stelsSetSourceOrder(e) {
+    stelsEnsureSourceDefaults();
     try {
       var t = STELS_REQUESTED_SOURCE_NAMES.map(stelsNormalizeSourceKey).filter(Boolean),
         i = [];
@@ -2102,6 +2136,7 @@
               s =
                 -1 !== o.indexOf("stels_online_sources_hide") ||
                 -1 !== o.indexOf("stels_online_sources_order") ||
+                -1 !== o.indexOf("stels_online_sources_defaults_197") ||
                 -1 !== o.indexOf("stels_online_watch_history") ||
                 -1 !== o.indexOf("stels_online_rezka2_cookie") ||
                 -1 !== o.indexOf("stels_online_fancdn_cookie") ||
@@ -2193,6 +2228,8 @@
         "stels_online_zetflixnet_tizen_hls_voice",
         "stels_online_filter",
         "stels_online_sources_hide",
+        "stels_online_sources_order",
+        "stels_online_sources_defaults_197",
         "stels_online_watch_history"
       ].forEach(function (t) {
         var i = Lampa.Storage.get(t, null);
@@ -30931,7 +30968,7 @@
   var proxyInitialized = {},
     proxyWindow = {},
     proxyCalls = {},
-    default_balanser = "cdnvideohub";
+    default_balanser = "uafilms-tortuga";
   function component(e) {
     var t,
       i,
@@ -31681,12 +31718,6 @@
             e && e.name && ((e.disabled = !1), (t[stelsNormalizeSourceKey(e.name)] = e));
           }),
           M.forEach(r),
-          (e || []).forEach(function (e) {
-            if (e && e.name) {
-              var t = stelsNormalizeSourceKey(e.name);
-              0 !== t.indexOf("lampaua-") && 0 !== t.indexOf("rc-") && r(e.name);
-            }
-          }),
           stelsLog("sources-hybrid-build", {
             requested_count: M.length,
             native_count: (e || []).length,
@@ -32038,7 +32069,7 @@
           i = 0;
         (t.each(function () {
           var t = $(this);
-          if (t.length) {
+          if (t.length && !t.find(".stels-online-voice-quality-prefix,.stels-zetflixnet-voice-quality-prefix,.stels-online-voice-episode-suffix").length) {
             var a = (t.text() || "").replace(/\s+/g, " ").trim();
             if (a && !(a.length > 140)) {
               var n = ae(a),
@@ -32136,31 +32167,41 @@
         })).observe(document.body, { childList: !0, subtree: !0 });
       } catch (e) {}
     }
+    var stelsDeferredFilterState = null, stelsDeferredSort = false, stelsDeferredMenuTimer = 0, stelsComponentDestroyed = false;
+    function stelsQueueMenuRefresh(filterItems, displayItems, sort) {
+      if (stelsComponentDestroyed) return;
+      if (filterItems) stelsDeferredFilterState = { items: filterItems, display: displayItems, source: c };
+      if (sort) stelsDeferredSort = true;
+      if (stelsDeferredMenuTimer) return;
+      stelsDeferredMenuTimer = setTimeout(function flush() {
+        stelsDeferredMenuTimer = 0;
+        if (stelsComponentDestroyed) return;
+        if (stelsIsSelectBoxOpen()) { stelsDeferredMenuTimer = setTimeout(flush, 180); return; }
+        var pending = stelsDeferredFilterState, refreshSort = stelsDeferredSort;
+        stelsDeferredFilterState = null; stelsDeferredSort = false;
+        try {
+          if (pending && pending.source === c) { l.set("filter", pending.items); n.selected(pending.display); }
+          if (refreshSort) he();
+          stelsScheduleVoiceQualityColor("deferred-menu-refresh");
+        } catch (err) {}
+      }, 180);
+    }
     function he() {
       try {
-        var e = Lampa.Storage.get("stels_online_filter", "{}") || {},
-          t = j.indexOf(c);
+        var e = Lampa.Storage.get("stels_online_filter", "{}") || {}, t = j.indexOf(c);
         t < 0 && (t = 0);
-        var i = e || {};
-        if (((i.source = t), Lampa.Storage.set("stels_online_filter", i), ue())) {
-          (pe(), Q(), ve(), setTimeout(pe, 120));
-          try {
-            l.chosen("sort", [ie(D[t] || c)]);
-          } catch (e) {}
-          return void stelsLog("source-sort-menu-refresh-skip", { reason: "open-source-menu-protected", source: c });
+        e.source = t;
+        Lampa.Storage.set("stels_online_filter", e);
+        if (stelsIsSelectBoxOpen()) {
+          if (ue()) { pe(); ve(); }
+          Q();
+          stelsQueueMenuRefresh(null, null, true);
+          return;
         }
-        (l.chosen("sort", [ie(D[t] || c)]),
-          l.set(
-            "sort",
-            D.map(function (e) {
-              return { source: e.name, title: ie(e), selected: e.name === c };
-            })
-          ),
-          pe(),
-          Q(),
-          ve(),
-          setTimeout(pe, 120));
-      } catch (e) {}
+        l.chosen("sort", [ie(D[t] || c)]);
+        l.set("sort", D.map(function (e) { return { source: e.name, title: ie(e), selected: e.name === c }; }));
+        pe(); Q(); ve(); setTimeout(pe, 120);
+      } catch (err) {}
     }
     function ge() {
       try {
@@ -33872,7 +33913,7 @@
             } catch (e) {}
             return !1;
           })();
-        (f || v) && (d = !0);
+        (f || v || stelsIsSelectBoxOpen()) && (d = !0);
         try {
           (stelsRememberVoiceQualityDisplayMap((e || {}).voice || [], o.voice || [], c), (_ = e || {}), (y = t || {}));
         } catch (e) {}
@@ -33903,59 +33944,18 @@
           a.push(h),
           d
             ? (stelsPatchVisibleVoiceQualityFromMap("component-filter-open"),
-              (function (e, t) {
-                try {
-                  ((e = e || {}), (t = t || {}));
-                  var i = Lampa.Storage.get("stels_online_filter", "{}") || {},
-                    a = [];
-                  for (var n in i)
-                    "source" !== n && P[n] && e[n] && e[n].length > 1 && a.push(P[n] + ": " + e[n][i[n]]);
-                  a.length && l.chosen("filter", a);
-                  var r = parseInt(i.voice, 10);
-                  !isNaN(r) &&
-                    e.voice &&
-                    e.voice[r] &&
-                    $(
-                      ".filter--filter .filter__text, .filter--filter .selector__text, .filter--filter .simple-button"
-                    ).each(function () {
-                      var t = ($(this).text() || "").trim();
-                      (/переклад|озвуч|voice|translation/i.test(t) || t.indexOf(":") > -1) &&
-                        $(this).text((Lampa.Lang.translate("torrent_parser_voice") || "Переклад") + ": " + e.voice[r]);
-                    });
-                } catch (e) {}
-              })(o, t || {}),
               stelsScheduleVoiceQualityColor("component-filter-open"),
-              (f || fe()) && (pe(), ve(), setTimeout(pe, 120)),
+              stelsQueueMenuRefresh(a, o, true),
+              (f || fe()) && (pe(), ve()),
               stelsLog("component-filter-open-quality-patch", {
-                selected: c,
-                voices: (e.voice || []).length,
-                voice_quality: e.voice_quality || [],
-                voice_episodes: e.voice_episodes || [],
-                source_menu_protected: !!f,
-                voice_menu_open: !!v
+                selected: c, voices: (e.voice || []).length, voice_quality: e.voice_quality || [],
+                voice_episodes: e.voice_episodes || [], source_menu_protected: !!f, voice_menu_open: !!v,
+                refresh_deferred: true
               }))
-            : (l.set("filter", a), stelsScheduleVoiceQualityColor("component-filter")),
-          stelsLog("sort-menu-build", {
-            count: D.length,
-            sources: D.map(function (e) {
-              return e.name + ":" + e.title;
-            }),
-            selected: c,
-            source_menu_protected: !!f,
-            set_sort: !f
-          }),
-          f ||
-            (l.set(
-              "sort",
-              D.map(function (e) {
-                return { source: e.name, title: ie(e), selected: e.name === c };
-              })
-            ),
-            pe(),
-            ve(),
-            setTimeout(pe, 80),
-            setTimeout(pe, 260)),
-          this.selected(o));
+            : (stelsDeferredFilterState = null, stelsDeferredSort = false,
+              l.set("filter", a), stelsScheduleVoiceQualityColor("component-filter"),
+              l.set("sort", D.map(function (e) { return { source: e.name, title: ie(e), selected: e.name === c }; })),
+              pe(), ve(), setTimeout(pe, 80), setTimeout(pe, 260), this.selected(o)));
       }),
       (this.closeFilter = function () {
         $("body").hasClass("selectbox--open") && Lampa.Select.close();
@@ -34595,6 +34595,10 @@
       (this.pause = function () {}),
       (this.stop = function () {}),
       (this.destroy = function () {
+        stelsComponentDestroyed = true;
+        clearTimeout(stelsDeferredMenuTimer);
+        stelsDeferredFilterState = null;
+        stelsDeferredSort = false;
         (be(),
           r.clear(),
           s.destroy(),
