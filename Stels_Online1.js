@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.194",
+  var STELS_ONLINE_VERSION = "1.1.204",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -35951,20 +35951,49 @@
     function saveNativeRecords(r){S.set(prefix+'timeline_records',r);S.set(prefix+'native_scope',nativeScope());}
     function observeTimeline(){try{var v=timelineMap(readNativeTimeline()),p=nativeRecords(),n=records(v,p);if(!same(p,n))saveNativeRecords(n);}catch(e){stelsLog('cloud-timeline-format',{message:e.message});}}
     // PRIVATE BUILD: contains a GitHub credential. Never publish this file.
-    function resolveCloudToken(value){
-      var token=String(value==null?'':value).trim();
-      return token==='5913'?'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':token;
+    // A replacement token can be entered once and reused via 5913 on this device.
+    var cloudAuthScope='', cloudAuthBlockedUntil=0;
+    function cloudTokenInput(value){return String(value==null?'':value).replace(/[\u200B-\u200D\uFEFF]/g,'').trim();}
+    function resolveCloudToken(value,repo){
+      var token=cloudTokenInput(value);
+      if(token!=='5913')return token;
+      var saved=get(prefix+'alias_5913',null);
+      if(saved&&saved.repo===repo.toLowerCase()&&typeof saved.token==='string'&&saved.token)return saved.token;
+      return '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';
+    }
+    function cloudHttpError(r,stage){
+      var code=r.status, detail='GitHub HTTP '+code+': ';
+      if(code===401)return Error(detail+'токен недійсний, відкликаний або прострочений');
+      if(code===403&&((r.headers.get('X-RateLimit-Remaining')==='0')||r.headers.get('Retry-After')))return Error(detail+'ліміт запитів; повторіть пізніше');
+      if(code===403)return Error(detail+'доступ заборонено; перевірте дозволи Contents та доступ до репозиторію');
+      if(code===404)return Error(detail+(stage==='repository'?'репозиторій не знайдено або токен не має доступу':'файл недоступний; перевірте Contents: Read and write'));
+      return Error(detail+'помилка '+stage);
     }
     async function run(kind,manual){
       if(!manual&&!enabled())return;
-      var repo=String(get(prefix+'repo','')).trim(),token=resolveCloudToken(get(prefix+'token',''));if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!token){if(manual)status('Stels Cloud: вкажіть репозиторій і токен',true);return;}
-      if(Date.now()<retryAfter)return;
+      var repo=String(get(prefix+'repo','')).trim().replace(/^https:\/\/github\.com\//i,'').replace(/\/$/,'');
+      var input=cloudTokenInput(get(prefix+'token','')),token=resolveCloudToken(input,repo);
+      if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!token){if(manual)status('Stels Cloud: вкажіть репозиторій і токен',true);return;}
+      var scope=repo+'|'+token, alias=input==='5913';
+      if(cloudAuthScope!==scope){cloudAuthScope=scope;cloudAuthBlockedUntil=0;verified='';}
+      if(Date.now()<retryAfter){if(manual)status('Stels Cloud: ліміт GitHub, повторіть пізніше',true);return;}
+      if(!manual&&Date.now()<cloudAuthBlockedUntil)return;
       var headers={Authorization:'Bearer '+token,Accept:'application/vnd.github+json','Content-Type':'application/json'};
-      async function req(url,method,body){var r=await fetch(url,{method:method,headers:headers,body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error'});if(r.status===429||r.status===403){retryAfter=Date.now()+Math.max(60,Number(r.headers.get('Retry-After'))||0)*1000;}return r;}
+      async function req(url,method,body){var r=await fetch(url,{method:method,headers:headers,body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error'});
+        var retry=Number(r.headers.get('Retry-After'))||0, remaining=r.headers.get('X-RateLimit-Remaining');
+        if(r.status===429||r.status===403&&(retry>0||remaining==='0')){retryAfter=Math.max(Date.now()+Math.max(60,retry)*1000,remaining==='0'?(Number(r.headers.get('X-RateLimit-Reset'))||0)*1000:0);}
+        if(r.status===401||r.status===403||r.status===404&&url===root){cloudAuthBlockedUntil=Date.now()+60000;verified='';}
+        return r;}
       var root='https://api.github.com/repos/'+repo;
-      async function read(name){var r=await req(root+'/contents/'+name,'GET');if(r.status===404)return null;if(!r.ok)throw Error('GitHub HTTP '+r.status);var f=await r.json();return {sha:f.sha,doc:decode(f.content)};}
-      async function write(name,f,doc){var body={message:'Stels Cloud '+kind,content:encode(doc)};if(f)body.sha=f.sha;var r=await req(root+'/contents/'+name,'PUT',body);if(!r.ok)throw Error('GitHub HTTP '+r.status);}
-      if(verified!==repo+'|'+token){var rr=await req(root,'GET');if(!rr.ok||!(await rr.json()).private)throw Error('Потрібен доступ до приватного репозиторію');verified=repo+'|'+token;}
+      async function read(name){var r=await req(root+'/contents/'+name,'GET');if(r.status===404)return null;if(!r.ok)throw cloudHttpError(r,'read');var f=await r.json();return {sha:f.sha,doc:decode(f.content)};}
+      async function write(name,f,doc){var body={message:'Stels Cloud '+kind,content:encode(doc)};if(f)body.sha=f.sha;var r=await req(root+'/contents/'+name,'PUT',body);if(!r.ok)throw cloudHttpError(r,'write');}
+      if(verified!==scope){var rr=await req(root,'GET');
+        stelsLog('cloud-auth-check',{version:STELS_ONLINE_VERSION,alias:alias,token_substituted:alias&&token!==input,http_status:rr.status});
+        if(!rr.ok)throw cloudHttpError(rr,'repository');
+        var info=await rr.json();if(info.private!==true){cloudAuthBlockedUntil=Date.now()+60000;throw Error('Репозиторій не приватний: встановіть Private');}
+        verified=scope;
+        if(!alias&&/^(github_pat_|ghp_)[A-Za-z0-9_]+$/.test(token)){S.set(prefix+'alias_5913',{repo:repo.toLowerCase(),token:token});}
+      }
       if(kind==='timeline'){
         var nativeKey=nativeTimelineKey(),f=await read('stels_timeline.json'), v=copy(readNativeTimeline()), mapped=timelineMap(v);if(nativeKey!==nativeTimelineKey())return;
         var old=nativeRecords(), sameRepo=get(prefix+'native_synced_scope','')===nativeScope();
@@ -36039,7 +36068,7 @@
     setInterval(function(){if(!enabled())return;var now=Date.now();['general','timeline'].forEach(function(k){var seconds=Number(get(prefix+k+'_interval',k==='general'?'300':'30'));if(!isFinite(seconds)||seconds<30)seconds=k==='general'?300:30;if(now-(last[k]||0)>=seconds*1000){last[k]=now;enqueue(k,false);}});},5000);
     Lampa.Params.select(prefix+'repo','','');Lampa.Params.select(prefix+'token','','');Lampa.Params.select(prefix+'enabled',{'true':'Так','false':'Ні'},'false');
     Lampa.Params.select(prefix+'general_interval',{'60':'1 хв','180':'3 хв','300':'5 хв','600':'10 хв'},'300');Lampa.Params.select(prefix+'timeline_interval',{'30':'30 сек','60':'1 хв','120':'2 хв','300':'5 хв'},'30');
-    Lampa.Template.add('settings_stels_cloud','<div>'+[['repo','GitHub: власник/репозиторій','input'],['token','GitHub токен (локально)','input'],['enabled','Автоматична синхронізація','select'],['general_interval','Основна синхронізація','select'],['timeline_interval','Синхронізація таймінгу','select']].map(function(a){return '<div class="settings-param selector" data-name="'+prefix+a[0]+'" data-type="'+a[2]+'" data-string="true"><div class="settings-param__name">'+a[1]+'</div><div class="settings-param__value"></div></div>';}).join('')+'<div class="settings-param selector" data-static="true" data-name="stels_cloud_sync"><div class="settings-param__name">Синхронізувати зараз</div></div><div class="settings-param" data-name="stels_cloud_status"><div class="settings-param__name"></div></div></div>');
+    Lampa.Template.add('settings_stels_cloud','<div>'+[['repo','GitHub: власник/репозиторій','input'],['token','GitHub токен (5913 або повний)','input'],['enabled','Автоматична синхронізація','select'],['general_interval','Основна синхронізація','select'],['timeline_interval','Синхронізація таймінгу','select']].map(function(a){return '<div class="settings-param selector" data-name="'+prefix+a[0]+'" data-type="'+a[2]+'" data-string="true"><div class="settings-param__name">'+a[1]+'</div><div class="settings-param__value"></div></div>';}).join('')+'<div class="settings-param selector" data-static="true" data-name="stels_cloud_sync"><div class="settings-param__name">Синхронізувати зараз</div></div><div class="settings-param" data-name="stels_cloud_status"><div class="settings-param__name"></div></div></div>');
     Lampa.Settings.listener.follow('open',function(e){if(e.name==='stels_online'){e.body.find('[data-name=stels_cloud_open]').off('hover:enter').on('hover:enter',function(){Lampa.Settings.create('stels_cloud');});return;}if(e.name!=='stels_cloud')return;e.body.find('[data-name="stels_cloud_sync"]').off('hover:enter').on('hover:enter',function(){enqueue("all",true);});e.body.find('[data-name="stels_cloud_status"] .settings-param__name').text(get(prefix+'status','Ще не синхронізовано'));});
   }
 
