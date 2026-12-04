@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.202",
+  var STELS_ONLINE_VERSION = "1.1.194",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -35950,9 +35950,14 @@
     function nativeRecords(){return get(prefix+'native_scope','')===nativeScope()?get(prefix+'timeline_records',{}):{};}
     function saveNativeRecords(r){S.set(prefix+'timeline_records',r);S.set(prefix+'native_scope',nativeScope());}
     function observeTimeline(){try{var v=timelineMap(readNativeTimeline()),p=nativeRecords(),n=records(v,p);if(!same(p,n))saveNativeRecords(n);}catch(e){stelsLog('cloud-timeline-format',{message:e.message});}}
+    // PRIVATE BUILD: contains a GitHub credential. Never publish this file.
+    function resolveCloudToken(value){
+      var token=String(value==null?'':value).trim();
+      return token==='5913'?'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':token;
+    }
     async function run(kind,manual){
       if(!manual&&!enabled())return;
-      var repo=String(get(prefix+'repo','')).trim(),token=String(get(prefix+'token','')).trim();if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!token){if(manual)status('Stels Cloud: вкажіть репозиторій і токен',true);return;}
+      var repo=String(get(prefix+'repo','')).trim(),token=resolveCloudToken(get(prefix+'token',''));if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!token){if(manual)status('Stels Cloud: вкажіть репозиторій і токен',true);return;}
       if(Date.now()<retryAfter)return;
       var headers={Authorization:'Bearer '+token,Accept:'application/vnd.github+json','Content-Type':'application/json'};
       async function req(url,method,body){var r=await fetch(url,{method:method,headers:headers,body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error'});if(r.status===429||r.status===403){retryAfter=Date.now()+Math.max(60,Number(r.headers.get('Retry-After'))||0)*1000;}return r;}
