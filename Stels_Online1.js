@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.204",
+  var STELS_ONLINE_VERSION = "1.1.193",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -1924,66 +1924,6 @@
       (n("no-cors", "no_cors"), n("cors", "cors"));
     } catch (e) {}
   }
-  // VideoHub: keep background discovery separate from actual playback.
-  var stelsVideoHubSession = null, stelsVideoHubSerial = 0;
-  function stelsVideoHubPlaybackBusy() {
-    var state = stelsVideoHubSession;
-    if (!state) return false;
-    if (!state.video && Date.now() - state.started > 30000) { stelsVideoHubSession = null; return false; }
-    if (state.video && (!state.video.isConnected || (!state.video.currentSrc && !state.video.src)) && Date.now() - state.started > 3000) { stelsVideoHubSession = null; return false; }
-    return true;
-  }
-  function stelsVideoHubEnd(reason) {
-    if (!stelsVideoHubSession) return;
-    stelsLog("videohub-audio-session-end", {session:stelsVideoHubSession.id,reason:reason});
-    stelsVideoHubSession = null;
-  }
-  function stelsVideoHubStart(item) {
-    if (!item || item._stels_play_source !== "videohub") { stelsVideoHubEnd("other-source"); return; }
-    stelsVideoHubEnd("new-play");
-    stelsVideoHubSession = {id:++stelsVideoHubSerial,started:Date.now(),video:null,last:{}};
-    stelsLog("videohub-audio-session-start", {session:stelsVideoHubSerial,season:item.season||0,episode:item.episode||0,quality:item._stels_detected_quality||"",quality_keys:Object.keys(item.quality||{})});
-  }
-  function stelsVideoHubAudioSample(video, event) {
-    var state = stelsVideoHubSession;
-    if (!state || !video || video.tagName !== "VIDEO") return;
-    if (state.video && state.video !== video && state.video.isConnected) return;
-    state.video = video;
-    var now = Date.now();
-    if (state.last[event] && now - state.last[event] < 2000) return;
-    state.last[event] = now;
-    var ahead = 0, tracks = [], quality = {};
-    try { for(var j=0;j<video.buffered.length;j++) if(video.currentTime>=video.buffered.start(j)&&video.currentTime<=video.buffered.end(j)) ahead=video.buffered.end(j)-video.currentTime; } catch(e) {}
-    try { for(var j=0;video.audioTracks&&j<Math.min(video.audioTracks.length,20);j++) tracks.push({enabled:!!video.audioTracks[j].enabled,kind:video.audioTracks[j].kind||"",language:video.audioTracks[j].language||""}); } catch(e) {}
-    try { if(video.getVideoPlaybackQuality) {var q=video.getVideoPlaybackQuality();quality={total:q.totalVideoFrames,dropped:q.droppedVideoFrames};} } catch(e) {}
-    stelsLog("videohub-audio-state", {session:state.id,event:event,time:video.currentTime,rate:video.playbackRate,default_rate:video.defaultPlaybackRate,preserves_pitch:video.preservesPitch,muted:video.muted,volume:video.volume,ready:video.readyState,network:video.networkState,buffered_ahead:Math.round(ahead*100)/100,width:video.videoWidth,height:video.videoHeight,audio_tracks:tracks,audio_decoded_bytes:video.webkitAudioDecodedByteCount,frames:quality,error:video.error?{code:video.error.code,message:video.error.message}:null});
-  }
-  function stelsInstallVideoHubAudioDiagnostics() {
-    try {
-      if (window.__stelsVideoHubAudioDiag) return;
-      window.__stelsVideoHubAudioDiag = true;
-      ["loadedmetadata","playing","waiting","stalled","ratechange","seeking","seeked","error","pause"].forEach(function(ev) {
-        document.addEventListener(ev,function(e){
-          var v=e.target;
-          if(!stelsVideoHubSession || !v || v.tagName!=="VIDEO") return;
-          if(ev==="pause" && stelsVideoHubSession.video!==v) return;
-          stelsVideoHubAudioSample(v,ev);
-        },true);
-      });
-      var listener=Lampa.Player&&Lampa.Player.listener;
-      if(listener&&listener.follow) listener.follow("destroy",function(){stelsVideoHubEnd("player-destroy");});
-      // Record the actual MIME/codec passed to MSE, without changing it.
-      if(window.MediaSource && MediaSource.prototype && typeof MediaSource.prototype.addSourceBuffer==="function") {
-        var proto=MediaSource.prototype, original=proto.addSourceBuffer;
-        proto.addSourceBuffer=function(mime){
-          var state=stelsVideoHubSession;
-          if(state) stelsLog("videohub-audio-mse",{session:state.id,mime:String(mime||"")});
-          try { return original.apply(this,arguments); }
-          catch(err){if(state)stelsLog("videohub-audio-mse-error",{session:state.id,error:String(err)});throw err;}
-        };
-      }
-    } catch(e) { stelsLog("videohub-audio-diag-error",{error:String(e)}); }
-  }
   function stelsInstallPlayerStreamGuard() {
     try {
       if (window.stels_stream_guard_installed) return;
@@ -1992,7 +1932,6 @@
       ) {
         var e = Lampa.Player.play;
         Lampa.Player.play = function (t) {
-          stelsVideoHubStart(t);
           stelsNativeAudioPlayback = t && t._stels_native_audio ? {url:t.url,meta:t._stels_native_audio} : null;
           try {
             if (
@@ -23584,7 +23523,6 @@
             }),
               setTimeout(function e() {
                 if (i === y && l && l.items && !(a >= t.length)) {
-                  if (stelsVideoHubPlaybackBusy()) { setTimeout(e,2000); return; }
                   var n = t[a++],
                     r = w(n.voice, n.season || 0);
                   ((_[r] = !0),
@@ -24626,7 +24564,6 @@
           })
         }),
           setTimeout(function e() {
-            if(i===k && r && r.items && a<t.length && stelsVideoHubPlaybackBusy()) {setTimeout(e,2000);return;}
             i === k &&
               r &&
               r.items &&
@@ -28694,7 +28631,7 @@
         if (!/^\s*#EXT-X-STREAM-INF:/i.test(line)) return;
         var m = line.match(/\bRESOLUTION\s*=\s*(\d+)\s*x\s*(\d+)/i);
         if (m && +m[2] >= 144 && +m[2] <= 4320) {
-          var q = (norm(sourceTitle) === "veoveo" || lumioKey === "videohub") ? stelsVeoVeoResolutionTier(+m[1], +m[2]) : +m[2];
+          var q = norm(sourceTitle) === "veoveo" ? stelsVeoVeoResolutionTier(+m[1], +m[2]) : +m[2];
           max = Math.max(max, q);
         }
       });
@@ -29801,7 +29738,6 @@
         thumbnail: e.thumbnail
       };
       return (
-        lumioKey === "videohub" && (o._stels_play_source = "videohub"),
         remoteQualityFix() && (o._stels_detected_quality = q ? stelsQualityLabel(q) : ""),
         norm(sourceTitle) === "veoveo" && (o._stels_native_audio = {quality:stelsQualityLabel(q),episodes:remoteSeasonEpisodes(current_videos,e.season || lampauaExtractSeasonFromUrl(e.url)),source:"VeoVeo"}),
         lampauaIsMirageSource() && (o.isonline = !0),
@@ -29980,7 +29916,6 @@
         }),
           setTimeout(function e() {
             if (i === lampauaVoiceQualityRunId && (!remoteQualityFix() || displayAtStart === remoteDisplayRun) && !(a >= t.length)) {
-              if (stelsVideoHubPlaybackBusy()) { setTimeout(e, 2000); return; }
               var n = t[a++],
                 r = lampauaVoiceQualityKey(n.raw, n.season || 0);
               ((lampauaVoiceQualityPending[r] = !0),
@@ -30589,7 +30524,6 @@
                                             (this.quality = n.quality),
                                             (this._stels_detected_quality = n._stels_detected_quality),
                                             (this._stels_native_audio = n._stels_native_audio),
-                                            (this._stels_play_source = n._stels_play_source),
                                             (this.headers = n.headers),
                                             (this.hls_manifest_timeout = n.hls_manifest_timeout),
                                             (this.subtitles = n.subtitles),
@@ -30665,7 +30599,6 @@
         lampauaRenderFilter("display"),
         remoteQualityFix() && !component._stelsPrecheck && (function nextQualityCard(index) {
           if (displayRun !== remoteDisplayRun || qualityEpoch !== lumioEpoch || current_videos !== e || index >= qualityCards.length) return;
-          if (stelsVideoHubPlaybackBusy()) { setTimeout(function(){nextQualityCard(index);},2000); return; }
           var entry = qualityCards[index], row = entry.row;
           function next() { setTimeout(function() { nextQualityCard(index + 1); }, 100); }
           if (lumioRowQuality(row)) return next();
@@ -32472,8 +32405,7 @@
     function ye() {
       var t = this;
       (clearTimeout(re),
-        (re = setTimeout(function runPrecheck() {
-          if (!se && stelsVideoHubPlaybackBusy()) { re = setTimeout(runPrecheck,2000); return; }
+        (re = setTimeout(function () {
           if (!se) {
             var i = Date.now(),
               a = stelsNormalizeSourceKey(c),
@@ -32523,7 +32455,6 @@
           }
           function l() {
             if (o === oe) {
-              if (n.length && stelsVideoHubPlaybackBusy()) { if(!s) setTimeout(l,2000); return; }
               for (; s < 3 && n.length;) u(n.shift());
               if (!s && !n.length) {
                 se = !1;
@@ -35950,50 +35881,16 @@
     function nativeRecords(){return get(prefix+'native_scope','')===nativeScope()?get(prefix+'timeline_records',{}):{};}
     function saveNativeRecords(r){S.set(prefix+'timeline_records',r);S.set(prefix+'native_scope',nativeScope());}
     function observeTimeline(){try{var v=timelineMap(readNativeTimeline()),p=nativeRecords(),n=records(v,p);if(!same(p,n))saveNativeRecords(n);}catch(e){stelsLog('cloud-timeline-format',{message:e.message});}}
-    // PRIVATE BUILD: contains a GitHub credential. Never publish this file.
-    // A replacement token can be entered once and reused via 5913 on this device.
-    var cloudAuthScope='', cloudAuthBlockedUntil=0;
-    function cloudTokenInput(value){return String(value==null?'':value).replace(/[\u200B-\u200D\uFEFF]/g,'').trim();}
-    function resolveCloudToken(value,repo){
-      var token=cloudTokenInput(value);
-      if(token!=='5913')return token;
-      var saved=get(prefix+'alias_5913',null);
-      if(saved&&saved.repo===repo.toLowerCase()&&typeof saved.token==='string'&&saved.token)return saved.token;
-      return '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';
-    }
-    function cloudHttpError(r,stage){
-      var code=r.status, detail='GitHub HTTP '+code+': ';
-      if(code===401)return Error(detail+'токен недійсний, відкликаний або прострочений');
-      if(code===403&&((r.headers.get('X-RateLimit-Remaining')==='0')||r.headers.get('Retry-After')))return Error(detail+'ліміт запитів; повторіть пізніше');
-      if(code===403)return Error(detail+'доступ заборонено; перевірте дозволи Contents та доступ до репозиторію');
-      if(code===404)return Error(detail+(stage==='repository'?'репозиторій не знайдено або токен не має доступу':'файл недоступний; перевірте Contents: Read and write'));
-      return Error(detail+'помилка '+stage);
-    }
     async function run(kind,manual){
       if(!manual&&!enabled())return;
-      var repo=String(get(prefix+'repo','')).trim().replace(/^https:\/\/github\.com\//i,'').replace(/\/$/,'');
-      var input=cloudTokenInput(get(prefix+'token','')),token=resolveCloudToken(input,repo);
-      if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!token){if(manual)status('Stels Cloud: вкажіть репозиторій і токен',true);return;}
-      var scope=repo+'|'+token, alias=input==='5913';
-      if(cloudAuthScope!==scope){cloudAuthScope=scope;cloudAuthBlockedUntil=0;verified='';}
-      if(Date.now()<retryAfter){if(manual)status('Stels Cloud: ліміт GitHub, повторіть пізніше',true);return;}
-      if(!manual&&Date.now()<cloudAuthBlockedUntil)return;
+      var repo=String(get(prefix+'repo','')).trim(),token=String(get(prefix+'token','')).trim();if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!token){if(manual)status('Stels Cloud: вкажіть репозиторій і токен',true);return;}
+      if(Date.now()<retryAfter)return;
       var headers={Authorization:'Bearer '+token,Accept:'application/vnd.github+json','Content-Type':'application/json'};
-      async function req(url,method,body){var r=await fetch(url,{method:method,headers:headers,body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error'});
-        var retry=Number(r.headers.get('Retry-After'))||0, remaining=r.headers.get('X-RateLimit-Remaining');
-        if(r.status===429||r.status===403&&(retry>0||remaining==='0')){retryAfter=Math.max(Date.now()+Math.max(60,retry)*1000,remaining==='0'?(Number(r.headers.get('X-RateLimit-Reset'))||0)*1000:0);}
-        if(r.status===401||r.status===403||r.status===404&&url===root){cloudAuthBlockedUntil=Date.now()+60000;verified='';}
-        return r;}
+      async function req(url,method,body){var r=await fetch(url,{method:method,headers:headers,body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error'});if(r.status===429||r.status===403){retryAfter=Date.now()+Math.max(60,Number(r.headers.get('Retry-After'))||0)*1000;}return r;}
       var root='https://api.github.com/repos/'+repo;
-      async function read(name){var r=await req(root+'/contents/'+name,'GET');if(r.status===404)return null;if(!r.ok)throw cloudHttpError(r,'read');var f=await r.json();return {sha:f.sha,doc:decode(f.content)};}
-      async function write(name,f,doc){var body={message:'Stels Cloud '+kind,content:encode(doc)};if(f)body.sha=f.sha;var r=await req(root+'/contents/'+name,'PUT',body);if(!r.ok)throw cloudHttpError(r,'write');}
-      if(verified!==scope){var rr=await req(root,'GET');
-        stelsLog('cloud-auth-check',{version:STELS_ONLINE_VERSION,alias:alias,token_substituted:alias&&token!==input,http_status:rr.status});
-        if(!rr.ok)throw cloudHttpError(rr,'repository');
-        var info=await rr.json();if(info.private!==true){cloudAuthBlockedUntil=Date.now()+60000;throw Error('Репозиторій не приватний: встановіть Private');}
-        verified=scope;
-        if(!alias&&/^(github_pat_|ghp_)[A-Za-z0-9_]+$/.test(token)){S.set(prefix+'alias_5913',{repo:repo.toLowerCase(),token:token});}
-      }
+      async function read(name){var r=await req(root+'/contents/'+name,'GET');if(r.status===404)return null;if(!r.ok)throw Error('GitHub HTTP '+r.status);var f=await r.json();return {sha:f.sha,doc:decode(f.content)};}
+      async function write(name,f,doc){var body={message:'Stels Cloud '+kind,content:encode(doc)};if(f)body.sha=f.sha;var r=await req(root+'/contents/'+name,'PUT',body);if(!r.ok)throw Error('GitHub HTTP '+r.status);}
+      if(verified!==repo+'|'+token){var rr=await req(root,'GET');if(!rr.ok||!(await rr.json()).private)throw Error('Потрібен доступ до приватного репозиторію');verified=repo+'|'+token;}
       if(kind==='timeline'){
         var nativeKey=nativeTimelineKey(),f=await read('stels_timeline.json'), v=copy(readNativeTimeline()), mapped=timelineMap(v);if(nativeKey!==nativeTimelineKey())return;
         var old=nativeRecords(), sameRepo=get(prefix+'native_synced_scope','')===nativeScope();
@@ -36068,7 +35965,7 @@
     setInterval(function(){if(!enabled())return;var now=Date.now();['general','timeline'].forEach(function(k){var seconds=Number(get(prefix+k+'_interval',k==='general'?'300':'30'));if(!isFinite(seconds)||seconds<30)seconds=k==='general'?300:30;if(now-(last[k]||0)>=seconds*1000){last[k]=now;enqueue(k,false);}});},5000);
     Lampa.Params.select(prefix+'repo','','');Lampa.Params.select(prefix+'token','','');Lampa.Params.select(prefix+'enabled',{'true':'Так','false':'Ні'},'false');
     Lampa.Params.select(prefix+'general_interval',{'60':'1 хв','180':'3 хв','300':'5 хв','600':'10 хв'},'300');Lampa.Params.select(prefix+'timeline_interval',{'30':'30 сек','60':'1 хв','120':'2 хв','300':'5 хв'},'30');
-    Lampa.Template.add('settings_stels_cloud','<div>'+[['repo','GitHub: власник/репозиторій','input'],['token','GitHub токен (5913 або повний)','input'],['enabled','Автоматична синхронізація','select'],['general_interval','Основна синхронізація','select'],['timeline_interval','Синхронізація таймінгу','select']].map(function(a){return '<div class="settings-param selector" data-name="'+prefix+a[0]+'" data-type="'+a[2]+'" data-string="true"><div class="settings-param__name">'+a[1]+'</div><div class="settings-param__value"></div></div>';}).join('')+'<div class="settings-param selector" data-static="true" data-name="stels_cloud_sync"><div class="settings-param__name">Синхронізувати зараз</div></div><div class="settings-param" data-name="stels_cloud_status"><div class="settings-param__name"></div></div></div>');
+    Lampa.Template.add('settings_stels_cloud','<div>'+[['repo','GitHub: власник/репозиторій','input'],['token','GitHub токен (локально)','input'],['enabled','Автоматична синхронізація','select'],['general_interval','Основна синхронізація','select'],['timeline_interval','Синхронізація таймінгу','select']].map(function(a){return '<div class="settings-param selector" data-name="'+prefix+a[0]+'" data-type="'+a[2]+'" data-string="true"><div class="settings-param__name">'+a[1]+'</div><div class="settings-param__value"></div></div>';}).join('')+'<div class="settings-param selector" data-static="true" data-name="stels_cloud_sync"><div class="settings-param__name">Синхронізувати зараз</div></div><div class="settings-param" data-name="stels_cloud_status"><div class="settings-param__name"></div></div></div>');
     Lampa.Settings.listener.follow('open',function(e){if(e.name==='stels_online'){e.body.find('[data-name=stels_cloud_open]').off('hover:enter').on('hover:enter',function(){Lampa.Settings.create('stels_cloud');});return;}if(e.name!=='stels_cloud')return;e.body.find('[data-name="stels_cloud_sync"]').off('hover:enter').on('hover:enter',function(){enqueue("all",true);});e.body.find('[data-name="stels_cloud_status"] .settings-param__name').text(get(prefix+'status','Ще не синхронізовано'));});
   }
 
@@ -37052,7 +36949,6 @@
         stelsInstallAndroidPlayerFixPatch(),
         stelsInstallAdDiagnostics(),
         stelsInstallPlayerStreamGuard(),
-        stelsInstallVideoHubAudioDiagnostics(),
         stelsLog("plugin-start", {
           version: STELS_ONLINE_VERSION,
           location: (window.location && window.location.href) || "",
