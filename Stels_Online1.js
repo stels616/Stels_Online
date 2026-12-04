@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.200",
+  var STELS_ONLINE_VERSION = "1.1.201",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -35868,14 +35868,19 @@
     function combine(l,r){var o={};Object.keys(Object.assign({},l,r)).filter(safe).forEach(function(k){var a=l[k],b=r[k];o[k]=!a?b:!b?a:(Number(a.at)>Number(b.at)?a:b);});return o;}
     function unpack(r){var o={};Object.keys(r).filter(safe).forEach(function(k){if(!r[k].deleted)o[k]=copy(r[k].value);});return o;}
     function timelineMap(v){
-      if(v==null)return {};
+      if(v==null||v==='')return {};
       if(typeof v==='string'){try{return timelineMap(JSON.parse(v));}catch(e){throw Error('timeline: invalid JSON');}}
       if(obj(v))return v;
       if(Array.isArray(v)){var o={};v.forEach(function(x){var k=x&&(x.hash!=null?x.hash:x.id!=null?x.id:x.key);if(k==null||!safe(String(k))||own(o,String(k)))throw Error('timeline: unknown or duplicate record key');o[String(k)]=x;});return o;}
       throw Error('timeline: unknown type');
     }
     function nativeTimeline(map,raw){return Array.isArray(raw)?Object.keys(map).map(function(k){return map[k];}):map;}
-    function observeTimeline(){try{var v=timelineMap(get('timeline',null)),p=get(prefix+'timeline_records',{}),n=records(v,p);if(!same(p,n))S.set(prefix+'timeline_records',n);}catch(e){stelsLog('cloud-timeline-format',{message:e.message});}}
+    function nativeTimelineKey(){try{if(Lampa.Timeline&&typeof Lampa.Timeline.filename==='function'){var k=Lampa.Timeline.filename();if(typeof k==='string'&&k)return k;}}catch(e){}return 'file_view';}
+    function readNativeTimeline(){return get(nativeTimelineKey(),null);}
+    function nativeScope(){return String(get(prefix+'repo',''))+'|'+nativeTimelineKey();}
+    function nativeRecords(){return get(prefix+'native_scope','')===nativeScope()?get(prefix+'timeline_records',{}):{};}
+    function saveNativeRecords(r){S.set(prefix+'timeline_records',r);S.set(prefix+'native_scope',nativeScope());}
+    function observeTimeline(){try{var v=timelineMap(readNativeTimeline()),p=nativeRecords(),n=records(v,p);if(!same(p,n))saveNativeRecords(n);}catch(e){stelsLog('cloud-timeline-format',{message:e.message});}}
     async function run(kind,manual){
       if(!manual&&!enabled())return;
       var repo=String(get(prefix+'repo','')).trim(),token=String(get(prefix+'token','')).trim();if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!token){if(manual)status('Stels Cloud: вкажіть репозиторій і токен',true);return;}
@@ -35887,15 +35892,15 @@
       async function write(name,f,doc){var body={message:'Stels Cloud '+kind,content:encode(doc)};if(f)body.sha=f.sha;var r=await req(root+'/contents/'+name,'PUT',body);if(!r.ok)throw Error('GitHub HTTP '+r.status);}
       if(verified!==repo+'|'+token){var rr=await req(root,'GET');if(!rr.ok||!(await rr.json()).private)throw Error('Потрібен доступ до приватного репозиторію');verified=repo+'|'+token;}
       if(kind==='timeline'){
-        var f=await read('stels_timeline.json'), v=get('timeline',null), mapped=timelineMap(v);
-        var old=get(prefix+'timeline_records',{}), sameRepo=get(prefix+'timeline_repo','')===repo;
+        var nativeKey=nativeTimelineKey(),f=await read('stels_timeline.json'), v=copy(readNativeTimeline()), mapped=timelineMap(v);if(nativeKey!==nativeTimelineKey())return;
+        var old=nativeRecords(), sameRepo=get(prefix+'native_synced_scope','')===nativeScope();
         var remote=f?f.doc.records:null;if(f&&(!obj(remote)||f.doc.schema!==2))throw Error('Невідомий формат timeline');
         if(!f){var legacy=await read('stels_userdata.json');remote={};if(legacy&&obj(legacy.doc.data)&&legacy.doc.data.timeline!=null){Object.keys(timelineMap(legacy.doc.data.timeline)).filter(safe).forEach(function(k){remote[k]={value:timelineMap(legacy.doc.data.timeline)[k],at:Date.parse(legacy.doc.updated_at)||0};});}}
         var local=records(mapped,old), initial=!sameRepo;
-        if(initial)Object.keys(local).forEach(function(k){if(own(remote,k)&&!same(local[k].value,remote[k].value))local[k]=remote[k];});
+        if(initial)Object.keys(local).forEach(function(k){if(own(remote,k)&&!remote[k].deleted&&!same(local[k].value,remote[k].value))local[k]=remote[k];});
         var merged=combine(local,remote);if(!f||!same(merged,remote))await write('stels_timeline.json',f,{schema:2,records:merged});
-        if(!same(get('timeline',null),v)){schedule('timeline',1000);return;}
-        applying=true;try{if(!same(mapped,unpack(merged)))S.set('timeline',nativeTimeline(unpack(merged),v));S.set(prefix+'timeline_records',merged);S.set(prefix+'timeline_repo',repo);}finally{applying=false;}
+        if(nativeKey!==nativeTimelineKey()||!same(readNativeTimeline(),v)){schedule('timeline',1000);return;}
+        applying=true;try{if(!same(mapped,unpack(merged))){S.set(nativeKey,nativeTimeline(unpack(merged),v));if(Lampa.Timeline&&typeof Lampa.Timeline.read==='function')Lampa.Timeline.read();}saveNativeRecords(merged);S.set(prefix+'native_synced_scope',nativeScope());stelsLog('cloud-native-timeline',{key:nativeKey,local:Object.keys(mapped).length,remote:Object.keys(remote).length,merged:Object.keys(merged).length});}finally{applying=false;}
       }else{
         var f=await read('stels_userdata.json'), local=snapshot(keys), remote=f?f.doc.data:{}, base=get(prefix+'base_repo','')===repo?get(prefix+'base',{}):{}, conflicts=[], merged={};
         if(!obj(remote))throw Error('Невідомий формат резервної копії');
@@ -35912,19 +35917,52 @@
     function enqueue(kind,manual){if(kind==='all')return enqueue('timeline',manual).then(function(){return enqueue('general',manual);});if(pending[kind])return pending[kind];var job=queue.then(function(){return run(kind,manual);}).catch(function(e){stelsLog('cloud-sync-error',{kind:kind,message:e.message});status('Stels Cloud: '+e.message,manual);});pending[kind]=job.then(function(){delete pending[kind];});queue=pending[kind];return queue;}
     function schedule(kind,delay){if(!enabled()||applying)return;clearTimeout(timers[kind]);timers[kind]=setTimeout(function(){enqueue(kind,false);},delay||1200);}
     if(Lampa.Timeline&&typeof Lampa.Timeline.view==='function'){var originalView=Lampa.Timeline.view;Lampa.Timeline.view=function(k){var t=originalView.apply(this,arguments);if(t&&typeof t==='object')try{Object.defineProperty(t,'__stelsCloudKey',{value:String(k),configurable:true});}catch(e){}return t;};}
-    var settingsDirty=false;
-    if(S.listener)S.listener.follow('change',function(e){if(applying||!e)return;var k=e.name;if(k==='timeline'){observeTimeline();return;}if(keys.indexOf(k)<0)return;if(/sources_|episode_view|video_quality/.test(k))settingsDirty=true;else schedule('general',1500);});
+    var settingsDirty=false, timelineObserveTimer=0;
+    if(S.listener)S.listener.follow('change',function(e){if(applying||!e)return;var k=e.name;if(k===nativeTimelineKey()){if(enabled()&&!timelineObserveTimer)timelineObserveTimer=setTimeout(function(){timelineObserveTimer=0;if(!applying)observeTimeline();},1000);return;}if(keys.indexOf(k)<0)return;if(/sources_|episode_view|video_quality/.test(k))settingsDirty=true;else schedule('general',1500);});
     if(Lampa.Settings&&Lampa.Settings.listener){['close','back'].forEach(function(ev){Lampa.Settings.listener.follow(ev,function(){if(settingsDirty){settingsDirty=false;schedule('general',500);}});});}
     if(Lampa.Player&&Lampa.Player.listener){['start','open','ready'].forEach(function(ev){Lampa.Player.listener.follow(ev,function(){schedule('general',1500);});});['pause','destroy','close','end'].forEach(function(ev){Lampa.Player.listener.follow(ev,function(){schedule('timeline',500);schedule('general',1500);});});}
     ['pause','ended'].forEach(function(ev){document.addEventListener(ev,function(e){if(e.target&&e.target.tagName==='VIDEO')schedule('timeline',500);},true);});
-    if(Lampa.Player&&typeof Lampa.Player.play==='function'){var play=Lampa.Player.play;Lampa.Player.play=function(){var ctx=this,args=arguments; if(!enabled())return play.apply(ctx,args);var started=false;function start(){if(started)return;started=true;var item=args[0], t=item&&item.timeline;try{var k=t&&(t.__stelsCloudKey!=null?t.__stelsCloudKey:t.hash!=null?t.hash:t.id!=null?t.id:t.key);if(k!=null){var fresh=timelineMap(get('timeline',null))[String(k)];if(fresh)Object.assign(t,fresh);}}catch(e){}play.apply(ctx,args);schedule('general',1500);}setTimeout(start,2500);enqueue('timeline',false).then(start);};}
-    function paintCards(){try{var map=timelineMap(get('timeline',null)), history=stelsReadWatchHistory();document.querySelectorAll('.card').forEach(function(el){var data=el.card_data||$(el).data('card')||$(el).data('data');if(!data||typeof data!=='object')return;var poster=el.querySelector('.card__view');if(!poster)return;var title=data.original_title||data.original_name||data.title||data.name;if(!title)return;var h=history[stelsCardKeyFromMovie(data)], series=!!(data.name||data.number_of_episodes||data.media_type==='tv'), pct=0,done=false;
-      function progress(t){if(!t)return 0;var d=Number(t.duration),p=Number(t.time),q=Number(t.percent)||0;if(d>0&&p>0){if(d-p<=Math.min(600,d*.1))return 100;return Math.min(100,p/d*100);}return Math.min(100,q);}
-      if(!series){pct=progress(map[String(Lampa.Utils.hash(title))]);done=pct>=100;}else{var total=Number(data.number_of_episodes);if(total>0&&h&&h.season===1&&Number(data.number_of_seasons)===1){var sum=0;for(var i=1;i<=total;i++)sum+=progress(map[String(Lampa.Utils.hash('1'+i+title))]);pct=sum/total;done=pct>=100;}}
-      var bar=poster.querySelector('.stels-card-progress');if(!pct){if(bar)bar.remove();return;}if(!bar){bar=document.createElement('div');bar.className='stels-card-progress';bar.innerHTML='<i></i><b>✓</b>';poster.appendChild(bar);}bar.firstChild.style.width=pct+'%';bar.lastChild.style.display=done?'block':'none';});}catch(e){}}
-    var css=document.createElement('style');css.textContent='.card__view{position:relative}.stels-card-progress{position:absolute;bottom:0;left:0;width:100%;height:5px;background:rgba(0,0,0,.45);z-index:5;pointer-events:none}.stels-card-progress i{display:block;height:100%;background:#16c840}.stels-card-progress b{position:absolute;right:8px;bottom:10px;color:#16c840;font-size:2em;text-shadow:0 1px 4px #000}';document.head.appendChild(css);setInterval(paintCards,1500);
+    if(Lampa.Player&&typeof Lampa.Player.play==='function'){var play=Lampa.Player.play;Lampa.Player.play=function(){var ctx=this,args=arguments; if(!enabled())return play.apply(ctx,args);var started=false;function start(){if(started)return;started=true;var item=args[0], t=item&&item.timeline;try{var k=t&&(t.__stelsCloudKey!=null?t.__stelsCloudKey:t.hash!=null?t.hash:t.id!=null?t.id:t.key);if(k!=null){var fresh=timelineMap(readNativeTimeline())[String(k)];if(fresh&&typeof fresh==='object'){['percent','time','duration'].forEach(function(field){if(fresh[field]!=null)t[field]=fresh[field];});}else if(typeof fresh==='number')t.percent=fresh;}}catch(e){}play.apply(ctx,args);schedule('general',1500);}setTimeout(start,2500);enqueue('timeline',false).then(start);};}
+    // Poster progress: event-driven, no periodic DOM scan and no remote requests.
+    function initPosterProgress(){
+      var known=new Set(), jobs=new Set(), roots=new Set(), meta=new Map(), cache=null, scheduled=false, refreshTimer=0, missing=0, painted=0, reportTimer=0;
+      function titleOf(d){return d.original_name||d.original_title||d.name||d.title||'';}
+      function isSeries(d){return !!(d.original_name||d.media_type==='tv'||d.number_of_seasons||d.number_of_episodes||d.name&&!d.release_date);}
+      function identity(d){return (isSeries(d)?'tv:':'movie:')+String(d.id||d.tmdb_id||titleOf(d));}
+      function hash(s){return String(Lampa.Utils.hash(s));}
+      function episodeHash(title,s,e){return hash([s,s>10?':':'',e,title].join(''));}
+      function progress(t){if(typeof t==='number')return Math.max(0,Math.min(100,t));if(!t)return 0;var d=Number(t.duration),p=Number(t.time),q=Number(t.percent)||0;if(d>0&&p>0){if(d-p<=Math.min(600,d*.1))return 100;return Math.max(0,Math.min(100,p/d*100));}return Math.max(0,Math.min(100,q));}
+      function dataOf(el){var d=el.card_data||$(el).data('card')||$(el).data('data')||el.data;return d&&typeof d==='object'&&titleOf(d)?d:null;}
+      function readCache(){if(!cache){var map={};try{map=timelineMap(readNativeTimeline());}catch(e){stelsLog('card-progress-timeline-error',{message:e.message});}cache={map:map,history:stelsReadWatchHistory(),results:new Map()};}return cache;}
+      function compute(d){var c=readCache(), key=identity(d), title=titleOf(d), series=isSeries(d), details=meta.get(key)||d, p=0, done=false, label='';
+        if(c.results.has(key))return c.results.get(key);
+        if(!series){p=progress(c.map[hash(title)]);done=p>=100;}
+        else{
+          var seasons=Array.isArray(details.seasons)?details.seasons.filter(function(s){return Number(s.season_number)>0&&Number(s.episode_count)>0;}):[], total=Number(details.number_of_episodes)||0, count=0,sum=0;
+          if(!seasons.length&&Number(details.number_of_seasons)===1&&total>0)seasons=[{season_number:1,episode_count:total}];
+          // Only mark an entire series complete if the total episode count is known.
+          if(seasons.length){seasons.forEach(function(s){var n=Math.min(2000,Number(s.episode_count));for(var i=1;i<=n&&count<3000;i++,count++)sum+=progress(c.map[episodeHash(title,Number(s.season_number),i)]);});if(count){var denominator=Math.max(count,total);p=sum/denominator;done=p>=100&&(!Number(details.number_of_seasons)||seasons.length>=Number(details.number_of_seasons));}}
+          if(!count){var h=c.history[stelsCardKeyFromMovie(d)], season=Number(h&&h.season)||1, ep=Number(h&&h.episode)||0;var max=ep?Math.min(300,ep):24;for(var i=1;i<=max;i++){var v=progress(c.map[episodeHash(title,season,i)]);if(v){p=v;label='S'+season+' E'+i+' — прогрес серії';}}if(ep>max){var v=progress(c.map[episodeHash(title,season,ep)]);if(v){p=v;label='S'+season+' E'+ep+' — прогрес серії';}}}
+        }
+        var result={p:p,done:done,label:label||Math.round(p)+'%'};c.results.set(key,result);return result;
+      }
+      function draw(el){if(!el.isConnected){known.delete(el);return;}var d=dataOf(el), poster=el.querySelector('.card__view');if(!d||!poster){missing++;return;}var r=compute(d), bar=poster.querySelector('.stels-card-progress');if(!(r.p>0)){if(bar)bar.remove();return;}
+        if(!bar){if(getComputedStyle(poster).position==='static')poster.style.position='relative';bar=document.createElement('div');bar.className='stels-card-progress';bar.innerHTML='<i></i><b aria-hidden="true">✓</b>';poster.appendChild(bar);}var width=Math.max(.5,Math.min(100,r.p)).toFixed(2)+'%', display=r.done?'block':'none';if(bar.firstChild.style.width!==width)bar.firstChild.style.width=width;if(bar.lastChild.style.display!==display)bar.lastChild.style.display=display;if(bar.title!==r.label)bar.title=r.label;painted++;
+      }
+      function collect(node){if(!node||node.nodeType!==1||!node.isConnected)return;if(node.matches('.card')){known.add(node);jobs.add(node);}node.querySelectorAll('.card').forEach(function(el){known.add(el);jobs.add(el);});}
+      function flush(){scheduled=false;var start=Date.now(),n=0;for(var root of roots){roots.delete(root);collect(root);if(Date.now()-start>=6)break;}for(var el of jobs){jobs.delete(el);try{draw(el);}catch(e){stelsLog('card-progress-error',{message:e.message});}if(++n>=20||Date.now()-start>=8)break;}if(roots.size||jobs.size)kick();if(!reportTimer){reportTimer=setTimeout(function(){reportTimer=0;stelsLog('card-progress-render',{key:nativeTimelineKey(),records:cache?Object.keys(cache.map).length:0,cards:known.size,painted:painted,missing_data:missing});painted=missing=0;},3000);}}
+      function kick(){if(!scheduled){scheduled=true;setTimeout(flush,16);}}
+      function refresh(){cache=null;clearTimeout(refreshTimer);refreshTimer=setTimeout(function(){known.forEach(function(el){if(el.isConnected)jobs.add(el);else known.delete(el);});kick();},150);}
+      function begin(){if(!document.body)return;roots.add(document.body);kick();if(typeof MutationObserver!=='undefined')new MutationObserver(function(changes){changes.forEach(function(m){m.addedNodes.forEach(function(node){if(node.nodeType!==1||node.matches('.stels-card-progress,.stels-card-progress *'))return;var card=node.closest('.card');if(card){known.add(card);jobs.add(card);}else if(node.matches('.card')||node.querySelector('.card'))roots.add(node);});m.removedNodes.forEach(function(node){if(node.nodeType!==1||node.matches('.stels-card-progress,.stels-card-progress *'))return;if(node.matches('.card'))known.delete(node);if(node.querySelectorAll)node.querySelectorAll('.card').forEach(function(el){if(!el.isConnected)known.delete(el);});});});if(roots.size||jobs.size)kick();}).observe(document.body,{childList:true,subtree:true});}
+      var css=document.createElement('style');css.textContent='.card__view .stels-card-progress{position:absolute;bottom:0;left:0;width:100%;height:5px;background:rgba(0,0,0,.45);z-index:5;pointer-events:none}.stels-card-progress i{display:block;height:100%;background:#16c840}.stels-card-progress b{position:absolute;right:8px;bottom:10px;color:#16c840;font-size:2em;text-shadow:0 1px 4px #000}';document.head.appendChild(css);
+      if(Lampa.Timeline&&Lampa.Timeline.listener){['update','read'].forEach(function(ev){Lampa.Timeline.listener.follow(ev,refresh);});}
+      if(S.listener)S.listener.follow('change',function(e){if(e&&(e.name===nativeTimelineKey()||e.name===STELS_WATCH_HISTORY_KEY))refresh();});
+      if(Lampa.Listener){Lampa.Listener.follow('full',function(e){var d=e&&e.data&&e.data.movie;if(d&&titleOf(d)){if(meta.size>=100)meta.delete(meta.keys().next().value);meta.set(identity(d),d);refresh();}});Lampa.Listener.follow('state:changed',function(e){if(e&&(e.target==='timeline'||e.target==='profile'))refresh();});}
+      setTimeout(begin,800);
+    }
+    try{initPosterProgress();}catch(e){stelsLog('card-progress-init-error',{message:e.message});}
     setTimeout(function(){enqueue('all',false);},10000);
-    setInterval(function(){if(!enabled())return;var now=Date.now();observeTimeline();['general','timeline'].forEach(function(k){var seconds=Number(get(prefix+k+'_interval',k==='general'?'300':'30'));if(!isFinite(seconds)||seconds<30)seconds=k==='general'?300:30;if(now-(last[k]||0)>=seconds*1000){last[k]=now;enqueue(k,false);}});},5000);
+    setInterval(function(){if(!enabled())return;var now=Date.now();['general','timeline'].forEach(function(k){var seconds=Number(get(prefix+k+'_interval',k==='general'?'300':'30'));if(!isFinite(seconds)||seconds<30)seconds=k==='general'?300:30;if(now-(last[k]||0)>=seconds*1000){last[k]=now;enqueue(k,false);}});},5000);
     Lampa.Params.select(prefix+'repo','','');Lampa.Params.select(prefix+'token','','');Lampa.Params.select(prefix+'enabled',{'true':'Так','false':'Ні'},'false');
     Lampa.Params.select(prefix+'general_interval',{'60':'1 хв','180':'3 хв','300':'5 хв','600':'10 хв'},'300');Lampa.Params.select(prefix+'timeline_interval',{'30':'30 сек','60':'1 хв','120':'2 хв','300':'5 хв'},'30');
     Lampa.Template.add('settings_stels_cloud','<div>'+[['repo','GitHub: власник/репозиторій','input'],['token','GitHub токен (локально)','input'],['enabled','Автоматична синхронізація','select'],['general_interval','Основна синхронізація','select'],['timeline_interval','Синхронізація таймінгу','select']].map(function(a){return '<div class="settings-param selector" data-name="'+prefix+a[0]+'" data-type="'+a[2]+'" data-string="true"><div class="settings-param__name">'+a[1]+'</div><div class="settings-param__value"></div></div>';}).join('')+'<div class="settings-param selector" data-static="true" data-name="stels_cloud_sync"><div class="settings-param__name">Синхронізувати зараз</div></div><div class="settings-param" data-name="stels_cloud_status"><div class="settings-param__name"></div></div></div>');
@@ -40437,7 +40475,7 @@
         } catch (e) {}
       }
       (initMain(), initFilmix(), initSettings());
-      try { stelsInitCloud(); } catch (e) {}
+      try { stelsInitCloud(); } catch (e) { stelsLog('cloud-init-error',{message:e.message}); }
       try {
         stelsInitUakino4kMenu();
       } catch (e) {}
