@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.197",
+  var STELS_ONLINE_VERSION = "1.1.198",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -35845,6 +35845,52 @@
       setTimeout(stelsPlaceSettingsFolder, 1200),
       setTimeout(stelsPlaceSettingsFolder, 2500));
   }
+  function stelsInitCloud() {
+    if (window.__stelsCloud198) return;
+    window.__stelsCloud198 = true;
+    var S=Lampa.Storage, prefix='stels_cloud_', busy=false;
+    var keys=['favorite','history','timeline','online_view','stels_online_watch_history','stels_online_filter','stels_online_last_balanser','stels_online_sources_order','stels_online_sources_hide','stels_online_episode_view','video_quality','video_quality_default'];
+    function get(k,d){return S.get(k,d);}
+    function snapshot(){var o={};keys.forEach(function(k){var v=get(k,null);if(v!==null && v!==undefined)o[k]=v;});return JSON.parse(JSON.stringify(o));}
+    function same(a,b){return JSON.stringify(a)===JSON.stringify(b);}
+    function status(s,manual){S.set(prefix+'status',s);if(manual && Lampa.Noty)Lampa.Noty.show(s);}
+    function encode(o){return btoa(unescape(encodeURIComponent(JSON.stringify(o))));}
+    function decode(s){return JSON.parse(decodeURIComponent(escape(atob(s.replace(/\s/g,'')))));}
+    function sync(manual){
+      if(busy)return;
+      var repo=String(get(prefix+'repo','')).trim(), token=String(get(prefix+'token','')).trim();
+      if(!manual && String(get(prefix+'enabled','false'))!=='true')return;
+      if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!token){if(manual)status('Stels Cloud: вкажіть репозиторій і токен',true);return;}
+      busy=true;
+      var url='https://api.github.com/repos/'+repo+'/contents/stels_userdata.json';
+      var headers={Authorization:'Bearer '+token,Accept:'application/vnd.github+json','Content-Type':'application/json'};
+      var local=snapshot(), base=get(prefix+'base',{}), previous=get(prefix+'base_repo','');
+      if(previous!==repo)base={};
+      function request(method,body){return fetch(url,{method:method,headers:headers,body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error'});}
+      fetch('https://api.github.com/repos/'+repo,{headers:headers,cache:'no-store',redirect:'error'}).then(function(r){if(!r.ok)throw Error('GitHub HTTP '+r.status);return r.json();}).then(function(r){if(!r.private)throw Error('Потрібен приватний репозиторій');return request('GET');}).then(function(r){if(r.status===404)return null;if(!r.ok)throw Error('GitHub HTTP '+r.status);return r.json();}).then(function(file){
+        var remote=file?decode(file.content):{schema:1,data:{}};
+        if(remote.schema!==1||!remote.data||typeof remote.data!=='object'||Array.isArray(remote.data))throw Error('Невідомий формат резервної копії');
+        var merged={}, conflicts=[];
+        keys.forEach(function(k){var l=local[k],r=remote.data[k],b=base[k],v;
+          if(!file)v=l;
+          else if(previous!==repo || !Object.prototype.hasOwnProperty.call(base,k)){if(l!==undefined&&r!==undefined&&!same(l,r))conflicts.push(k);v=r===undefined?l:r;}
+          else if(same(l,r))v=l;else if(same(l,b))v=r;else if(same(r,b))v=l;else{conflicts.push(k);v=r;}
+          if(v!==undefined)merged[k]=v;
+        });
+        if(conflicts.length){S.set(prefix+'conflict_backup',local);throw Error('Конфлікт даних: '+conflicts.join(', ')+'. Локальна копія збережена; оберіть відновлення вручну.');}
+        if(!same(snapshot(),local))throw Error('Локальні дані змінилися; повторіть синхронізацію');
+        var save=Promise.resolve();
+        if(!file||!same(merged,remote.data)){var body={message:'Stels Cloud backup',content:encode({schema:1,updated_at:new Date().toISOString(),data:merged})};if(file)body.sha=file.sha;save=request('PUT',body).then(function(r){if(!r.ok)throw Error('GitHub HTTP '+r.status);});}
+        return save.then(function(){if(!same(snapshot(),local))throw Error('Дані змінилися під час запису; повторіть синхронізацію');keys.forEach(function(k){if(merged[k]!==undefined&&!same(local[k],merged[k]))S.set(k,merged[k]);});S.set(prefix+'base',merged);S.set(prefix+'base_repo',repo);status('Stels Cloud: '+new Date().toLocaleString(),manual);});
+      }).catch(function(e){status('Stels Cloud: '+e.message,manual);}).then(function(){busy=false;});
+    }
+    Lampa.Params.select(prefix+'repo','','');Lampa.Params.select(prefix+'token','','');Lampa.Params.select(prefix+'enabled',{'true':'Так','false':'Ні'},'false');
+    Lampa.SettingsApi.addComponent({component:'stels_cloud',name:'Stels Cloud',icon:'<svg viewBox="0 0 24 24" width="36" height="36"><path d="M6 18h12a4 4 0 0 0 0-8 6 6 0 0 0-11-2A5 5 0 0 0 6 18Z" fill="none" stroke="currentColor" stroke-width="2"/></svg>'});
+    Lampa.Template.add('settings_stels_cloud','<div>'+[['repo','GitHub: власник/репозиторій','input'],['token','GitHub токен (локально)','input'],['enabled','Автоматична синхронізація','select']].map(function(a){return '<div class="settings-param selector" data-name="'+prefix+a[0]+'" data-type="'+a[2]+'" data-string="true"><div class="settings-param__name">'+a[1]+'</div><div class="settings-param__value"></div></div>';}).join('')+'<div class="settings-param selector" data-static="true" data-name="stels_cloud_sync"><div class="settings-param__name">Синхронізувати зараз</div></div><div class="settings-param" data-name="stels_cloud_status"><div class="settings-param__name"></div></div></div>');
+    Lampa.Settings.listener.follow('open',function(e){if(e.name!=='stels_cloud')return;e.body.find('[data-name="stels_cloud_sync"]').off('hover:enter').on('hover:enter',function(){sync(true);});e.body.find('[data-name="stels_cloud_status"] .settings-param__name').text(get(prefix+'status','Ще не синхронізовано'));});
+    setTimeout(function(){sync(false);},10000);setInterval(function(){sync(false);},300000);
+  }
+
   function initSettings() {
     var e = "<div>";
     ((e +=
@@ -40351,6 +40397,7 @@
         } catch (e) {}
       }
       (initMain(), initFilmix(), initSettings());
+      try { stelsInitCloud(); } catch (e) {}
       try {
         stelsInitUakino4kMenu();
       } catch (e) {}
