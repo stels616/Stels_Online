@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.199",
+  var STELS_ONLINE_VERSION = "1.1.200",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -35867,7 +35867,15 @@
     function records(data,prev){var out=copy(prev||{}), now=Date.now();Object.keys(Object.assign({},out,data)).filter(safe).forEach(function(k){var v=data[k],p=out[k];if(!p||!same(p.deleted?undefined:p.value,v))out[k]=v===undefined?{deleted:true,at:now}:{value:copy(v),at:now};});return out;}
     function combine(l,r){var o={};Object.keys(Object.assign({},l,r)).filter(safe).forEach(function(k){var a=l[k],b=r[k];o[k]=!a?b:!b?a:(Number(a.at)>Number(b.at)?a:b);});return o;}
     function unpack(r){var o={};Object.keys(r).filter(safe).forEach(function(k){if(!r[k].deleted)o[k]=copy(r[k].value);});return o;}
-    function observeTimeline(){var v=get('timeline',null);if(!obj(v))return;var p=get(prefix+'timeline_records',{}), n=records(v,p);if(!same(p,n))S.set(prefix+'timeline_records',n);}
+    function timelineMap(v){
+      if(v==null)return {};
+      if(typeof v==='string'){try{return timelineMap(JSON.parse(v));}catch(e){throw Error('timeline: invalid JSON');}}
+      if(obj(v))return v;
+      if(Array.isArray(v)){var o={};v.forEach(function(x){var k=x&&(x.hash!=null?x.hash:x.id!=null?x.id:x.key);if(k==null||!safe(String(k))||own(o,String(k)))throw Error('timeline: unknown or duplicate record key');o[String(k)]=x;});return o;}
+      throw Error('timeline: unknown type');
+    }
+    function nativeTimeline(map,raw){return Array.isArray(raw)?Object.keys(map).map(function(k){return map[k];}):map;}
+    function observeTimeline(){try{var v=timelineMap(get('timeline',null)),p=get(prefix+'timeline_records',{}),n=records(v,p);if(!same(p,n))S.set(prefix+'timeline_records',n);}catch(e){stelsLog('cloud-timeline-format',{message:e.message});}}
     async function run(kind,manual){
       if(!manual&&!enabled())return;
       var repo=String(get(prefix+'repo','')).trim(),token=String(get(prefix+'token','')).trim();if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!token){if(manual)status('Stels Cloud: вкажіть репозиторій і токен',true);return;}
@@ -35879,15 +35887,15 @@
       async function write(name,f,doc){var body={message:'Stels Cloud '+kind,content:encode(doc)};if(f)body.sha=f.sha;var r=await req(root+'/contents/'+name,'PUT',body);if(!r.ok)throw Error('GitHub HTTP '+r.status);}
       if(verified!==repo+'|'+token){var rr=await req(root,'GET');if(!rr.ok||!(await rr.json()).private)throw Error('Потрібен доступ до приватного репозиторію');verified=repo+'|'+token;}
       if(kind==='timeline'){
-        var f=await read('stels_timeline.json'), v=get('timeline',null);if(v!==null&&!obj(v))throw Error('Непідтримуваний формат timeline');
+        var f=await read('stels_timeline.json'), v=get('timeline',null), mapped=timelineMap(v);
         var old=get(prefix+'timeline_records',{}), sameRepo=get(prefix+'timeline_repo','')===repo;
         var remote=f?f.doc.records:null;if(f&&(!obj(remote)||f.doc.schema!==2))throw Error('Невідомий формат timeline');
-        if(!f){var legacy=await read('stels_userdata.json');remote={};if(legacy&&obj(legacy.doc.data)&&obj(legacy.doc.data.timeline)){Object.keys(legacy.doc.data.timeline).filter(safe).forEach(function(k){remote[k]={value:legacy.doc.data.timeline[k],at:Date.parse(legacy.doc.updated_at)||0};});}}
-        var local=records(v||{},old), initial=!sameRepo;
+        if(!f){var legacy=await read('stels_userdata.json');remote={};if(legacy&&obj(legacy.doc.data)&&legacy.doc.data.timeline!=null){Object.keys(timelineMap(legacy.doc.data.timeline)).filter(safe).forEach(function(k){remote[k]={value:timelineMap(legacy.doc.data.timeline)[k],at:Date.parse(legacy.doc.updated_at)||0};});}}
+        var local=records(mapped,old), initial=!sameRepo;
         if(initial)Object.keys(local).forEach(function(k){if(own(remote,k)&&!same(local[k].value,remote[k].value))local[k]=remote[k];});
         var merged=combine(local,remote);if(!f||!same(merged,remote))await write('stels_timeline.json',f,{schema:2,records:merged});
         if(!same(get('timeline',null),v)){schedule('timeline',1000);return;}
-        applying=true;try{if(!same(v,unpack(merged)))S.set('timeline',unpack(merged));S.set(prefix+'timeline_records',merged);S.set(prefix+'timeline_repo',repo);}finally{applying=false;}
+        applying=true;try{if(!same(mapped,unpack(merged)))S.set('timeline',nativeTimeline(unpack(merged),v));S.set(prefix+'timeline_records',merged);S.set(prefix+'timeline_repo',repo);}finally{applying=false;}
       }else{
         var f=await read('stels_userdata.json'), local=snapshot(keys), remote=f?f.doc.data:{}, base=get(prefix+'base_repo','')===repo?get(prefix+'base',{}):{}, conflicts=[], merged={};
         if(!obj(remote))throw Error('Невідомий формат резервної копії');
@@ -35901,21 +35909,26 @@
       }
       status('Stels Cloud: '+new Date().toLocaleString(),manual);
     }
-    function enqueue(kind,manual){if(kind==='all')return enqueue('timeline',manual).then(function(){return enqueue('general',manual);});if(pending[kind])return pending[kind];var job=queue.then(function(){return run(kind,manual);}).catch(function(e){status('Stels Cloud: '+e.message,manual);});pending[kind]=job.then(function(){delete pending[kind];});queue=pending[kind];return queue;}
+    function enqueue(kind,manual){if(kind==='all')return enqueue('timeline',manual).then(function(){return enqueue('general',manual);});if(pending[kind])return pending[kind];var job=queue.then(function(){return run(kind,manual);}).catch(function(e){stelsLog('cloud-sync-error',{kind:kind,message:e.message});status('Stels Cloud: '+e.message,manual);});pending[kind]=job.then(function(){delete pending[kind];});queue=pending[kind];return queue;}
     function schedule(kind,delay){if(!enabled()||applying)return;clearTimeout(timers[kind]);timers[kind]=setTimeout(function(){enqueue(kind,false);},delay||1200);}
+    if(Lampa.Timeline&&typeof Lampa.Timeline.view==='function'){var originalView=Lampa.Timeline.view;Lampa.Timeline.view=function(k){var t=originalView.apply(this,arguments);if(t&&typeof t==='object')try{Object.defineProperty(t,'__stelsCloudKey',{value:String(k),configurable:true});}catch(e){}return t;};}
     var settingsDirty=false;
     if(S.listener)S.listener.follow('change',function(e){if(applying||!e)return;var k=e.name;if(k==='timeline'){observeTimeline();return;}if(keys.indexOf(k)<0)return;if(/sources_|episode_view|video_quality/.test(k))settingsDirty=true;else schedule('general',1500);});
     if(Lampa.Settings&&Lampa.Settings.listener){['close','back'].forEach(function(ev){Lampa.Settings.listener.follow(ev,function(){if(settingsDirty){settingsDirty=false;schedule('general',500);}});});}
     if(Lampa.Player&&Lampa.Player.listener){['start','open','ready'].forEach(function(ev){Lampa.Player.listener.follow(ev,function(){schedule('general',1500);});});['pause','destroy','close','end'].forEach(function(ev){Lampa.Player.listener.follow(ev,function(){schedule('timeline',500);schedule('general',1500);});});}
     ['pause','ended'].forEach(function(ev){document.addEventListener(ev,function(e){if(e.target&&e.target.tagName==='VIDEO')schedule('timeline',500);},true);});
-    if(Lampa.Player&&typeof Lampa.Player.play==='function'){var play=Lampa.Player.play;Lampa.Player.play=function(){var ctx=this,args=arguments; if(!enabled())return play.apply(ctx,args);var started=false;function start(){if(started)return;started=true;play.apply(ctx,args);schedule('general',1500);}setTimeout(start,2500);enqueue('timeline',false).then(start);};}
+    if(Lampa.Player&&typeof Lampa.Player.play==='function'){var play=Lampa.Player.play;Lampa.Player.play=function(){var ctx=this,args=arguments; if(!enabled())return play.apply(ctx,args);var started=false;function start(){if(started)return;started=true;var item=args[0], t=item&&item.timeline;try{var k=t&&(t.__stelsCloudKey!=null?t.__stelsCloudKey:t.hash!=null?t.hash:t.id!=null?t.id:t.key);if(k!=null){var fresh=timelineMap(get('timeline',null))[String(k)];if(fresh)Object.assign(t,fresh);}}catch(e){}play.apply(ctx,args);schedule('general',1500);}setTimeout(start,2500);enqueue('timeline',false).then(start);};}
+    function paintCards(){try{var map=timelineMap(get('timeline',null)), history=stelsReadWatchHistory();document.querySelectorAll('.card').forEach(function(el){var data=el.card_data||$(el).data('card')||$(el).data('data');if(!data||typeof data!=='object')return;var poster=el.querySelector('.card__view');if(!poster)return;var title=data.original_title||data.original_name||data.title||data.name;if(!title)return;var h=history[stelsCardKeyFromMovie(data)], series=!!(data.name||data.number_of_episodes||data.media_type==='tv'), pct=0,done=false;
+      function progress(t){if(!t)return 0;var d=Number(t.duration),p=Number(t.time),q=Number(t.percent)||0;if(d>0&&p>0){if(d-p<=Math.min(600,d*.1))return 100;return Math.min(100,p/d*100);}return Math.min(100,q);}
+      if(!series){pct=progress(map[String(Lampa.Utils.hash(title))]);done=pct>=100;}else{var total=Number(data.number_of_episodes);if(total>0&&h&&h.season===1&&Number(data.number_of_seasons)===1){var sum=0;for(var i=1;i<=total;i++)sum+=progress(map[String(Lampa.Utils.hash('1'+i+title))]);pct=sum/total;done=pct>=100;}}
+      var bar=poster.querySelector('.stels-card-progress');if(!pct){if(bar)bar.remove();return;}if(!bar){bar=document.createElement('div');bar.className='stels-card-progress';bar.innerHTML='<i></i><b>✓</b>';poster.appendChild(bar);}bar.firstChild.style.width=pct+'%';bar.lastChild.style.display=done?'block':'none';});}catch(e){}}
+    var css=document.createElement('style');css.textContent='.card__view{position:relative}.stels-card-progress{position:absolute;bottom:0;left:0;width:100%;height:5px;background:rgba(0,0,0,.45);z-index:5;pointer-events:none}.stels-card-progress i{display:block;height:100%;background:#16c840}.stels-card-progress b{position:absolute;right:8px;bottom:10px;color:#16c840;font-size:2em;text-shadow:0 1px 4px #000}';document.head.appendChild(css);setInterval(paintCards,1500);
     setTimeout(function(){enqueue('all',false);},10000);
     setInterval(function(){if(!enabled())return;var now=Date.now();observeTimeline();['general','timeline'].forEach(function(k){var seconds=Number(get(prefix+k+'_interval',k==='general'?'300':'30'));if(!isFinite(seconds)||seconds<30)seconds=k==='general'?300:30;if(now-(last[k]||0)>=seconds*1000){last[k]=now;enqueue(k,false);}});},5000);
     Lampa.Params.select(prefix+'repo','','');Lampa.Params.select(prefix+'token','','');Lampa.Params.select(prefix+'enabled',{'true':'Так','false':'Ні'},'false');
     Lampa.Params.select(prefix+'general_interval',{'60':'1 хв','180':'3 хв','300':'5 хв','600':'10 хв'},'300');Lampa.Params.select(prefix+'timeline_interval',{'30':'30 сек','60':'1 хв','120':'2 хв','300':'5 хв'},'30');
-    Lampa.SettingsApi.addComponent({component:'stels_cloud',name:'Stels Cloud',icon:'<svg viewBox="0 0 24 24" width="36" height="36"><path d="M6 18h12a4 4 0 0 0 0-8 6 6 0 0 0-11-2A5 5 0 0 0 6 18Z" fill="none" stroke="currentColor" stroke-width="2"/></svg>'});
     Lampa.Template.add('settings_stels_cloud','<div>'+[['repo','GitHub: власник/репозиторій','input'],['token','GitHub токен (локально)','input'],['enabled','Автоматична синхронізація','select'],['general_interval','Основна синхронізація','select'],['timeline_interval','Синхронізація таймінгу','select']].map(function(a){return '<div class="settings-param selector" data-name="'+prefix+a[0]+'" data-type="'+a[2]+'" data-string="true"><div class="settings-param__name">'+a[1]+'</div><div class="settings-param__value"></div></div>';}).join('')+'<div class="settings-param selector" data-static="true" data-name="stels_cloud_sync"><div class="settings-param__name">Синхронізувати зараз</div></div><div class="settings-param" data-name="stels_cloud_status"><div class="settings-param__name"></div></div></div>');
-    Lampa.Settings.listener.follow('open',function(e){if(e.name!=='stels_cloud')return;e.body.find('[data-name="stels_cloud_sync"]').off('hover:enter').on('hover:enter',function(){enqueue("all",true);});e.body.find('[data-name="stels_cloud_status"] .settings-param__name').text(get(prefix+'status','Ще не синхронізовано'));});
+    Lampa.Settings.listener.follow('open',function(e){if(e.name==='stels_online'){e.body.find('[data-name=stels_cloud_open]').off('hover:enter').on('hover:enter',function(){Lampa.Settings.create('stels_cloud');});return;}if(e.name!=='stels_cloud')return;e.body.find('[data-name="stels_cloud_sync"]').off('hover:enter').on('hover:enter',function(){enqueue("all",true);});e.body.find('[data-name="stels_cloud_status"] .settings-param__name').text(get(prefix+'status','Ще не синхронізовано'));});
   }
 
   function initSettings() {
@@ -36078,7 +36091,7 @@
         "settings_stels_online_advanced_settings",
         '<div class="stels-online-advanced-page">' + i + "</div>"
       ),
-      Lampa.Template.add("settings_stels_online", e),
+      Lampa.Template.add("settings_stels_online", e.replace(/<\/div>\s*$/, '<div class="settings-param selector" data-name="stels_cloud_open" data-static="true"><div class="settings-param__name">Stels Cloud</div></div></div>')),
       window.appready
         ? addSettingsOnlineMod()
         : Lampa.Listener.follow("app", function (e) {
