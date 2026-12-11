@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.195",
+  var STELS_ONLINE_VERSION = "1.1.194",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -14599,6 +14599,14 @@
                                                           (O = q.body),
                                                           (_ = L(O, t)
                                                             .filter(function (e) {
+                                                              // A dubbing studio can contain the word «Трейлерів» in its name.
+                                                              // Only an actual trailer label is excluded for UAKino.
+                                                              if (u === "UAKino") {
+                                                                var isTrailer = function (value) {
+                                                                  return /^(?:(?:офіційний|официальный|official)\s+)?(?:трейлер|тизер|trailer|teaser)(?:\s*\d+)?$/i.test(String(value || "").trim());
+                                                                };
+                                                                return !isTrailer(e.group) && !isTrailer(e.title);
+                                                              }
                                                               return !/трейлер|trailer/i.test(e.group + " " + e.title);
                                                             })
                                                             .map(function (e) {
@@ -15082,6 +15090,7 @@
                                             null
                                           ]
                                         ]),
+                                    (s.searchFormPath && g.unshift(["POST", i + s.searchFormPath, "do=search&subaction=search&story=" + encodeURIComponent(h)])),
                                     (_ = 0),
                                     (y = g));
                                 case 3:
@@ -15145,7 +15154,7 @@
                 {},
                 function (e, t, i) {
                   var a = [
-                    { id: "uakino", name: "UAKino", host: "https://uakino.best", torrents: !0 },
+                    { id: "uakino", name: "UAKino", host: "https://uakino.best", searchFormPath: "/ua/", torrents: !0 },
                     { id: "uaserials", name: "UASerials", host: "https://uaserials.my" },
                     {
                       id: "uaflix",
@@ -15580,7 +15589,7 @@
                       ? Lampa.Player.playlist(x(t, e, o))
                       : Lampa.Player.playlist([o]));
                   try {
-                    stelsSaveWatchHistory(n.movie, i, a, e, { title: e.title });
+                    stelsSaveWatchHistory(n.movie, i === "uakino" ? "uakinoax" : i, a, e, { title: e.title });
                   } catch (e) {}
                   -1 == r.indexOf(u) &&
                     (r.push(u),
@@ -15628,12 +15637,13 @@
           r = t;
           var n = {
             title: f ? t : (m && (c.title || c.name)) || t,
-            original: f ? "" : (m && (c.original_title || c.original_name)) || "",
+            original: i === "uakino" && m ? (c.original_title || c.original_name || "") : f ? "" : (m && (c.original_title || c.original_name)) || "",
             year: m ? String(p).slice(0, 4) : "",
             yearEnd: m ? String(c.last_air_date || "").slice(0, 4) : "",
             serial: u,
-            titles: f ? [t] : []
+            titles: i === "uakino" && m ? [t, c.title, c.name].filter(Boolean) : f ? [t] : []
           };
+          if (i === "uakino") stelsLog("uakino-search-start", {host: stelsUakHost(i), title: t, year: n.year, manual: !m});
           stelsUakClient(i)
             .online.findPages(n)
             .then(
@@ -15647,6 +15657,7 @@
                       var n = t.filter(function (e) {
                         return e.score >= 100 && !e.relaxed;
                       });
+                      if (i === "uakino") stelsLog("uakino-search-results", {title: r, count: t.length, exact: n.length});
                       if ((n.length && (t = n), !(t = t.slice(0, 3)).length)) return e.emptyForQuery(r);
                       var c = stelsUakClient(i),
                         u = 0,
@@ -15699,8 +15710,11 @@
                                     });
                                 }),
                                 !s.length)
-                              )
+                              ) {
+                                if (a === "UAKino") stelsLog("uakino-page-result", {items: 0, errors: m.length});
                                 return e.empty(a + ": " + (m[0] || "відео на сторінці не знайдено"));
+                              }
+                              if (a === "UAKino") stelsLog("uakino-page-result", {items: s.length, pages: p.filter(Boolean).length});
                               ((l = s.some(function (e) {
                                 return e.season || e.episode;
                               })),
@@ -15731,10 +15745,13 @@
         }, 25e3)),
         f)
       ) {
+        if (i === "uakino" && !m && String(n.search || "").trim()) return g(n.search);
         var y = c.tmdb_id || c.id,
           b = Lampa.Api && Lampa.Api.sources && Lampa.Api.sources.tmdb;
-        if (!y || !b || "function" != typeof b.get)
+        if (!y || !b || "function" != typeof b.get) {
+          if (i === "uakino") return g(n.search || c.title || c.name || c.original_title || c.original_name);
           return ((v = !0), clearTimeout(d), void e.empty(a + ": для українського пошуку потрібна картка TMDB"));
+        }
         var L = (u ? "tv/" : "movie/") + encodeURIComponent(y);
         try {
           b.get(
@@ -15776,6 +15793,10 @@
       } else g(n.search || (m && (c.title || c.name)) || c.title || c.name || "");
       function k(t) {
         if (!v && !o) {
+          if (i === "uakino") {
+            stelsLog("uakino-title-fallback", {reason: t || ""});
+            return g(n.search || c.title || c.name || c.original_title || c.original_name);
+          }
           ((v = !0), clearTimeout(d));
           try {
             stelsLog(i + "-ukrainian-tmdb-title-fail", { tmdb_id: y, reason: t || "" });
@@ -16114,8 +16135,12 @@
   function kinotron(e, t) {
     stelsUakSource.call(this, e, t, "kinotron");
   }
+  // Keep the persisted source key uakinoax; route the menu and precheck to the same website adapter.
   function uakinoax(e, t) {
-    var i = "https://uakino.best",
+    stelsUakSource.call(this, e, t, "uakino");
+  }
+  function stelsUakinoAxLegacy(e, t) {
+    var i = "https://uakino.ax",
       a = new Lampa.Reguest(),
       n = [],
       r = t || {},
@@ -36998,7 +37023,7 @@
       var r = new Lampa.Reguest();
       (r.timeout(15e3),
         r.native(
-          "https://uakino.best/hls/api/lampa/list?cat=" +
+          "https://uakino.ax/hls/api/lampa/list?cat=" +
             encodeURIComponent(e) +
             "&page=" +
             (t || 1) +
