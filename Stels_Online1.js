@@ -16115,7 +16115,7 @@
     stelsUakSource.call(this, e, t, "kinotron");
   }
   function uakinoax(e, t) {
-    var i = "https://uakino.ax",
+    var i = "https://uakino.best",
       a = new Lampa.Reguest(),
       n = [],
       r = t || {},
@@ -36998,7 +36998,7 @@
       var r = new Lampa.Reguest();
       (r.timeout(15e3),
         r.native(
-          "https://uakino.ax/hls/api/lampa/list?cat=" +
+          "https://uakino.best/hls/api/lampa/list?cat=" +
             encodeURIComponent(e) +
             "&page=" +
             (t || 1) +
