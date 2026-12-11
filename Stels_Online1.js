@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.194",
+  var STELS_ONLINE_VERSION = "1.1.195",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -1926,22 +1926,102 @@
   }
   // VideoHub: keep background discovery separate from actual playback.
   var stelsVideoHubSession = null, stelsVideoHubSerial = 0;
+  // Optional AAC-LC hint for VideoHub only. Do not change MIME, media bytes,
+  // playback speed, source URLs, authorization or global Hls defaults.
+  var STELS_VH_AAC_KEY = "stels_online_videohub_aac_lc";
+  function stelsVhAacEnabled() {
+    try { var v=Lampa.Storage.get(STELS_VH_AAC_KEY,true); return v===true || v===1 || v==="true" || v==="1"; } catch(e) { return true; }
+  }
+  function stelsVhUrlKey(url) {
+    if(typeof url!=="string" || !url) return "";
+    try { return new URL(url,document.baseURI).href.split("#")[0]; } catch(e) { return url.split("#")[0]; }
+  }
+  function stelsVhMatches(state,url) {
+    return !!(state && state.urls && state.urls.indexOf(stelsVhUrlKey(url))!==-1);
+  }
+  function stelsVhAudioCodecs(data) {
+    var values=[];
+    function add(v) { if(typeof v==="string" && v && values.indexOf(v)===-1) values.push(v.slice(0,100)); }
+    function track(t) { if(t) { add(t.audioCodec); if(/^audio$/i.test(t.type||"")) add(t.codec); } }
+    (data.levels||[]).forEach(track); (data.audioTracks||[]).forEach(track);
+    return values;
+  }
+  function stelsVhRestoreHint(hls) {
+    var binding=hls && hls.__stelsVhAacBinding;
+    if(!binding) return;
+    try { if(hls.config && binding.applied && hls.config.defaultAudioCodec==="mp4a.40.2") {
+      if(binding.had) hls.config.defaultAudioCodec=binding.previous;
+      else delete hls.config.defaultAudioCodec;
+    } } catch(e) {}
+    try { if(typeof hls.off==="function") binding.handlers.forEach(function(x){hls.off(x[0],x[1]);}); } catch(e) {}
+    delete hls.__stelsVhAacBinding;
+  }
+  function stelsVhAttachHls(hls,state,events,version) {
+    if(!hls || !hls.config || !state || !stelsVhAacEnabled()) return false;
+    var binding={session:state.id,previous:hls.config.defaultAudioCodec,had:Object.prototype.hasOwnProperty.call(hls.config,"defaultAudioCodec"),handlers:[],applied:false};
+    hls.__stelsVhAacBinding=binding;
+    state.hlsInstances.push(hls);
+    function active(){return stelsVideoHubSession===state && hls.__stelsVhAacBinding===binding;}
+    function on(name,fn) { if(name && typeof hls.on==="function") {hls.on(name,fn);binding.handlers.push([name,fn]);} }
+    function restoreCodec(){if(binding.applied && hls.config.defaultAudioCodec==="mp4a.40.2") {if(binding.had) hls.config.defaultAudioCodec=binding.previous;else delete hls.config.defaultAudioCodec;}binding.applied=false;}
+    function manifest(ev,data) {
+      if(!active())return;
+      var codecs=stelsVhAudioCodecs(data||{}), nonAac=codecs.some(function(c){return !/^mp4a\.40\.(?:2|5|29)$/i.test(c);});
+      if(nonAac) restoreCodec();
+      stelsLog("videohub-aac-manifest",{session:state.id,declared_audio:codecs,hint:hls.config.defaultAudioCodec||"auto",skipped_non_aac:nonAac});
+    }
+    on(events.MANIFEST_LOADED,manifest);
+    on(events.MANIFEST_PARSED,manifest);
+    on(events.BUFFER_CODECS,function(ev,data){if(!active())return;var a=data&&(data.audio||(data.tracks&&data.tracks.audio));if(a)stelsLog("videohub-aac-buffer-codec",{session:state.id,codec:a.codec||"",level_codec:a.levelCodec||"",container:a.container||"",channels:a.metadata&&a.metadata.channelCount||null});});
+    on(events.ERROR,function(ev,data){if(!active()||!data)return;if(data.fatal||/audio|buffer|parsing/i.test(data.details||""))stelsLog("videohub-aac-hls-error",{session:state.id,type:data.type||"",details:data.details||"",fatal:!!data.fatal});});
+    on(events.DESTROYING,function(){stelsVhRestoreHint(hls);});
+    // defaultAudioCodec is a supported demuxer hint, not a transcoder.
+    hls.config.defaultAudioCodec="mp4a.40.2";binding.applied=true;
+    state.hintApplied=true;
+    stelsLog("videohub-aac-hint",{session:state.id,hls_version:version||"unknown",previous:binding.previous||"auto",requested:"mp4a.40.2"});
+    return true;
+  }
+  function stelsVhInstallHlsHook() {
+    try {
+      var H=window.Hls;
+      if(!H || !H.prototype || typeof H.prototype.loadSource!=="function")return false;
+      var original=H.prototype.loadSource;
+      if(original.__stelsVhAacHook)return true;
+      var wrapper=function(url){
+        stelsVhRestoreHint(this);
+        var state=stelsVideoHubSession;
+        if(stelsVhMatches(state,url)) {
+          try {stelsVhAttachHls(this,state,H.Events||{},H.version);} catch(e){stelsVhRestoreHint(this);stelsLog("videohub-aac-hook-error",{message:String(e&&e.name||"error")});}
+        }
+        try {return original.apply(this,arguments);} catch(e){stelsVhRestoreHint(this);throw e;}
+      };
+      wrapper.__stelsVhAacHook=true; H.prototype.loadSource=wrapper;return H.prototype.loadSource===wrapper;
+    } catch(e){return false;}
+  }
   function stelsVideoHubPlaybackBusy() {
     var state = stelsVideoHubSession;
     if (!state) return false;
-    if (!state.video && Date.now() - state.started > 30000) { stelsVideoHubSession = null; return false; }
-    if (state.video && (!state.video.isConnected || (!state.video.currentSrc && !state.video.src)) && Date.now() - state.started > 3000) { stelsVideoHubSession = null; return false; }
+    if (!state.video && Date.now() - state.started > 30000) { stelsVideoHubEnd("no-video-timeout"); return false; }
+    if (state.video && (!state.video.isConnected || (!state.video.currentSrc && !state.video.src)) && Date.now() - state.started > 3000) { stelsVideoHubEnd("video-detached"); return false; }
     return true;
   }
   function stelsVideoHubEnd(reason) {
     if (!stelsVideoHubSession) return;
-    stelsLog("videohub-audio-session-end", {session:stelsVideoHubSession.id,reason:reason});
-    stelsVideoHubSession = null;
+    var state=stelsVideoHubSession; stelsVideoHubSession=null;
+    if(state.sampleTimer) clearInterval(state.sampleTimer);
+    (state.hlsInstances||[]).forEach(stelsVhRestoreHint);
+    stelsLog("videohub-audio-session-end", {session:state.id,reason:reason,hint_applied:!!state.hintApplied});
   }
   function stelsVideoHubStart(item) {
     if (!item || item._stels_play_source !== "videohub") { stelsVideoHubEnd("other-source"); return; }
     stelsVideoHubEnd("new-play");
-    stelsVideoHubSession = {id:++stelsVideoHubSerial,started:Date.now(),video:null,last:{}};
+    var urls=[item.url,item.url_reserve];
+    Object.keys(item.quality||{}).forEach(function(k){urls.push(item.quality[k]);});
+    stelsVideoHubSession = {id:++stelsVideoHubSerial,started:Date.now(),video:null,last:{},urls:urls.map(stelsVhUrlKey).filter(Boolean),hlsInstances:[],hintApplied:false};
+    var hooked=stelsVhInstallHlsHook();
+    stelsLog("videohub-aac-mode",{session:stelsVideoHubSerial,enabled:stelsVhAacEnabled(),hls_hook:hooked,hls_version:window.Hls&&window.Hls.version||"unknown"});
+    var session=stelsVideoHubSession;
+    session.sampleTimer=setInterval(function(){if(stelsVideoHubSession===session&&session.video&&!session.video.paused)stelsVideoHubAudioSample(session.video,"periodic");},5000);
     stelsLog("videohub-audio-session-start", {session:stelsVideoHubSerial,season:item.season||0,episode:item.episode||0,quality:item._stels_detected_quality||"",quality_keys:Object.keys(item.quality||{})});
   }
   function stelsVideoHubAudioSample(video, event) {
@@ -1956,12 +2036,17 @@
     try { for(var j=0;j<video.buffered.length;j++) if(video.currentTime>=video.buffered.start(j)&&video.currentTime<=video.buffered.end(j)) ahead=video.buffered.end(j)-video.currentTime; } catch(e) {}
     try { for(var j=0;video.audioTracks&&j<Math.min(video.audioTracks.length,20);j++) tracks.push({enabled:!!video.audioTracks[j].enabled,kind:video.audioTracks[j].kind||"",language:video.audioTracks[j].language||""}); } catch(e) {}
     try { if(video.getVideoPlaybackQuality) {var q=video.getVideoPlaybackQuality();quality={total:q.totalVideoFrames,dropped:q.droppedVideoFrames};} } catch(e) {}
-    stelsLog("videohub-audio-state", {session:state.id,event:event,time:video.currentTime,rate:video.playbackRate,default_rate:video.defaultPlaybackRate,preserves_pitch:video.preservesPitch,muted:video.muted,volume:video.volume,ready:video.readyState,network:video.networkState,buffered_ahead:Math.round(ahead*100)/100,width:video.videoWidth,height:video.videoHeight,audio_tracks:tracks,audio_decoded_bytes:video.webkitAudioDecodedByteCount,frames:quality,error:video.error?{code:video.error.code,message:video.error.message}:null});
+    var audioAhead=null;
+    try {if(state.audioBuffer){audioAhead=0;var ranges=state.audioBuffer.buffered;for(var b=0;b<ranges.length;b++)if(video.currentTime>=ranges.start(b)&&video.currentTime<=ranges.end(b))audioAhead=Math.round((ranges.end(b)-video.currentTime)*100)/100;}} catch(e){}
+    stelsLog("videohub-audio-state", {session:state.id,event:event,time:video.currentTime,rate:video.playbackRate,default_rate:video.defaultPlaybackRate,preserves_pitch:video.preservesPitch,muted:video.muted,volume:video.volume,ready:video.readyState,network:video.networkState,buffered_ahead:Math.round(ahead*100)/100,audio_buffered_ahead:audioAhead,width:video.videoWidth,height:video.videoHeight,audio_tracks:tracks,audio_decoded_bytes:video.webkitAudioDecodedByteCount,frames:quality,error:video.error?{code:video.error.code,message:video.error.message}:null});
   }
   function stelsInstallVideoHubAudioDiagnostics() {
     try {
       if (window.__stelsVideoHubAudioDiag) return;
       window.__stelsVideoHubAudioDiag = true;
+      stelsVhInstallHlsHook();
+      // Lampa may lazy-load Hls.js. Capture the script load before the player's callback.
+      document.addEventListener("load",function(e){if(stelsVideoHubSession && e.target && e.target.tagName==="SCRIPT") stelsVhInstallHlsHook();},true);
       ["loadedmetadata","playing","waiting","stalled","ratechange","seeking","seeked","error","pause"].forEach(function(ev) {
         document.addEventListener(ev,function(e){
           var v=e.target;
@@ -1977,8 +2062,8 @@
         var proto=MediaSource.prototype, original=proto.addSourceBuffer;
         proto.addSourceBuffer=function(mime){
           var state=stelsVideoHubSession;
-          if(state) stelsLog("videohub-audio-mse",{session:state.id,mime:String(mime||"")});
-          try { return original.apply(this,arguments); }
+          if(state) stelsLog("videohub-audio-mse",{session:state.id,mime:String(mime||""),hint_applied:!!state.hintApplied});
+          try { var buffer=original.apply(this,arguments); if(state&&/^audio\//i.test(String(mime||"")))state.audioBuffer=buffer; return buffer; }
           catch(err){if(state)stelsLog("videohub-audio-mse-error",{session:state.id,error:String(err)});throw err;}
         };
       }
@@ -34769,6 +34854,7 @@
       Lampa.Params.trigger("stels_online_av1_support", !0),
       Lampa.Params.trigger("stels_online_save_last_balanser", !1),
       Lampa.Params.trigger("stels_online_log_enabled", !0),
+      Lampa.Params.trigger("stels_online_videohub_aac_lc", !0),
       Lampa.Params.trigger("stels_online_android_player_fix", !1),
       Lampa.Params.trigger("stels_online_zetflixnet_voice_quality_fix", !1),
       Lampa.Params.trigger("stels_online_zetflixnet_tizen_hls_voice", !1),
@@ -36187,6 +36273,7 @@
       })(i, e);
       i = t.html;
     }),
+      (e += "\n        <div class=\"settings-param selector\" data-name=\"stels_online_videohub_aac_lc\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">VideoHub: сумісність AAC-LC</div>\n            <div class=\"settings-param__descr\">Експериментальна підказка AAC-LC для HLS.js. Якщо звук спотворено або зникає, змініть параметр і відкрийте відео повторно. Лише VideoHub.</div>\n            <div class=\"settings-param__value\"></div>\n        </div>"),
       (e +=
         '\n        <div class="settings-param selector" data-name="stels_online_log_enabled" data-type="toggle">\n            <div class="settings-param__name">Записувати лог Stels_Online</div>\n            <div class="settings-param__descr">Вмикає або вимикає запис діагностичних подій. Експорт нижче копіює вже записаний лог.</div>\n            <div class="settings-param__value"></div>\n        </div>'),
       (e +=
