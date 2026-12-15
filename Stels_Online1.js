@@ -36084,7 +36084,18 @@
     var status=String(movie.status||'').toLowerCase();if(/^(ended|canceled|cancelled)$/.test(status))return null;
     var ep=movie.next_episode_to_air||{},m=String(ep.air_date||'').match(/^(\d{4})-(\d{2})-(\d{2})$/),date=null;
     now=now||new Date();
-    if(m){var d=new Date(+m[1],+m[2]-1,+m[3]);if(d.getFullYear()===+m[1]&&d.getMonth()===+m[2]-1&&d.getDate()===+m[3]&&d>=new Date(now.getFullYear(),now.getMonth(),now.getDate()))date=m[3]+'.'+m[2]+'.'+m[1];}
+    if(m){
+      // Compare calendar days in UTC using the device's local date, not elapsed hours.
+      // This keeps the seven-day window correct across midnight and DST changes.
+      var y=+m[1],month=+m[2]-1,day=+m[3],stamp=Date.UTC(y,month,day),d=new Date(stamp);
+      if(d.getUTCFullYear()===y&&d.getUTCMonth()===month&&d.getUTCDate()===day){
+        var today=Date.UTC(now.getFullYear(),now.getMonth(),now.getDate()),days=(stamp-today)/86400000;
+        if(days===0)date='Сьогодні';
+        else if(days===1)date='Завтра';
+        else if(days>=2&&days<=6)date=['Неділя','Понеділок','Вівторок','Середа','Четвер',"П'ятниця",'Субота'][d.getUTCDay()];
+        else if(days>=7)date=m[3]+'.'+m[2]+'.'+m[1];
+      }
+    }
     var season=parseInt(ep.season_number,10),episode=parseInt(ep.episode_number,10),number=season>=0&&episode>0?'Сезон '+season+' · Серія '+episode:'';
     return {date:date,number:number};
   }
