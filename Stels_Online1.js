@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.211",
+  var STELS_ONLINE_VERSION = "1.1.194",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -36103,15 +36103,56 @@
     var need=!Object.prototype.hasOwnProperty.call(card.movie,'next_episode_to_air')||(card.movie.next_episode_to_air&&card.movie.next_episode_to_air.air_date&&!info.date);
     if(need&&!card.nextRequested&&/^\d+$/.test(String(id||''))){card.nextRequested=true;try{var api=Lampa.Api&&Lampa.Api.sources&&Lampa.Api.sources.tmdb;if(api&&typeof api.get==='function')api.get('tv/'+id,{language:'uk-UA'},function(data){if(data&&typeof data==='object'){card.nextMovie=Object.assign({},card.movie,{next_episode_to_air:data.next_episode_to_air||null,status:data.status||card.movie.status});if(stelsResumeFullActive(card)&&stelsResumeCard===card)stelsResumeRefreshNext(card);}},function(){});}catch(e){}}
   }
-  function stelsResumePluginButton(card){var root=card.root,buttons=root.find('.full-start-new__buttons,.full-start__buttons').first();if(!buttons.length)return root.find('.view--stels_online:visible').first()[0];return buttons.find('.selector:visible').not('.hide').first()[0];}
+  // Explicit directional routing between the complete plugin row and Continue.
+  // Resolve the visible buttons on every move: other plugins can insert, hide or reorder them.
+  function stelsResumePluginButtons(card){
+    var root=card.root,groups=root.find('.full-start-new__buttons,.full-start__buttons');
+    if(!groups.length){var own=root.find('.view--stels_online').first();if(own.length)groups=own.parent();}
+    return groups.find('.selector').filter(function(){return $(this).is(':visible')&&!$(this).closest('.hide,[aria-hidden="true"]').length&&!$(this).is('[disabled],[aria-disabled="true"]');});
+  }
+  function stelsResumeNavScope(card,button){
+    var hero=stelsResumeHero(card.root),scope=hero.length?hero:card.root,extra=false;
+    if(!scope[0].contains(button))extra=card.root.find('.stels-resume-slot').first();
+    return {scope:scope,extra:extra&&extra.length?extra:false};
+  }
+  function stelsResumeNavFocus(card,target,button){
+    var nav=stelsResumeNavScope(card,button);
+    Lampa.Controller.collectionSet(nav.scope,nav.extra);
+    Lampa.Controller.collectionFocus(target,card.root);
+    card.navSelected=target;
+  }
+  function stelsResumeNavTrack(card){
+    if(card.navTracked)return;card.navTracked=true;
+    card.root.on('hover:focus.stelsResume212','.selector',function(){card.navSelected=this;});
+  }
+  function stelsResumeNavRoute(dir){
+    var card=stelsResumeCard;if(!stelsResumeFullActive(card)||card.dismissed)return false;
+    var ctl=Lampa.Controller.enabled();if(!ctl||!/^(?:full(?:_start)?|content)$/.test(ctl.name||''))return false;
+    var button=card.root.find('.stels-resume-continue:visible').first()[0];if(!button)return false;
+    var buttons=stelsResumePluginButtons(card);if(!buttons.length)return false;
+    // On non-TV layouts Lampa may track focus without applying the .focus CSS class.
+    var selected=card.root.find('.selector.focus').first()[0]||card.navSelected;
+    if(!selected||!card.root[0].contains(selected))return false;
+    var wide=window.innerWidth>700, towardResume=wide?'down':'up', towardPlugins=wide?'up':'down';
+    if(buttons.toArray().indexOf(selected)>=0&&dir===towardResume){stelsResumeNavFocus(card,button,button);return true;}
+    if(selected===button&&(dir===towardPlugins||dir==='right')){stelsResumeNavFocus(card,buttons[0],button);return true;}
+    return false;
+  }
+  function stelsResumeInstallNav(){
+    try{
+      var ctl=Lampa.Controller.enabled(),c=ctl&&ctl.controller;
+      if(!c||!/^(?:full(?:_start)?|content)$/.test(ctl.name||''))return;
+      ['up','down','right'].forEach(function(dir){
+        var original=c[dir];if(typeof original!=='function'||original._stelsResumeNav212)return;
+        var wrapped=function(){try{if(stelsResumeNavRoute(dir))return;}catch(e){}return original.apply(this,arguments);};
+        wrapped._stelsResumeNav212=true;c[dir]=wrapped;
+      });
+    }catch(e){}
+  }
   function stelsResumeFocus(card,button){
     if(card.focused||!stelsResumeFullActive(card)||card.dismissed||!button||!document.documentElement.contains(button))return;
-    try{var ctl=Lampa.Controller.enabled();if(!ctl||!/full|content/.test(ctl.name||''))return;
-      var hero=stelsResumeHero(card.root),scope=hero.length?hero:card.root;
-      if(!scope[0].contains(button))scope=card.root;
-      Lampa.Controller.collectionSet(scope);Lampa.Controller.collectionFocus(button,scope);card.focused=true;
-      var c=ctl.controller;
-      if(c&& !c._stelsResumeNav211){c._stelsResumeNav211=true;['right','down'].forEach(function(dir){var original=c[dir];if(typeof original!=='function')return;c[dir]=function(){var activeCard=stelsResumeCard,selected=activeCard&&activeCard.root.find('.stels-resume-continue.focus')[0];if(selected&&stelsResumeFullActive(activeCard)){var target=stelsResumePluginButton(activeCard);if(target){Lampa.Controller.collectionFocus(target,activeCard.root);return;}}return original.apply(this,arguments);};});}
+    try{var ctl=Lampa.Controller.enabled();if(!ctl||!/^(?:full(?:_start)?|content)$/.test(ctl.name||''))return;
+      stelsResumeNavTrack(card);stelsResumeInstallNav();stelsResumeNavFocus(card,button,button);card.focused=true;
     }catch(e){}
   }
   function stelsResumeRefreshCard(){
@@ -36125,6 +36166,7 @@
     var timeText=stelsResumeTime(r.time)+' / '+stelsResumeTime(r.duration),timeNode=bar.find('.stels-resume-time');if(timeNode.text()!==timeText)timeNode.text(timeText);bar.toggle(r.time>0);
     var box=slot.find('.stels-resume-question').first();if(r.legacy||!stelsResumePartial(r)||card.dismissed){box.remove();slot.toggle(r.time>0);return;}
     slot.show();
+    stelsResumeNavTrack(card);stelsResumeInstallNav();
     if(!box.length){box=$('<div class="stels-resume-question"><div class="stels-resume-copy"><div class="stels-resume-title">Продовжити перегляд з останнього місця?</div><div class="stels-resume-details"></div></div><div class="stels-resume-actions"><div class="selector stels-resume-continue" tabindex="0">Продовжити</div></div></div>');bar.after(box);
       box.find('.stels-resume-continue').on('hover:enter click',function(){if(card.dismissed||!stelsResumeFullActive(card))return;var latest=stelsResumeRead()[stelsResumeId(card.movie)];if(!stelsResumePartial(latest))return;if(stelsGetHiddenSources().indexOf(latest.source)>=0){Lampa.Noty.show('Джерело '+stelsSourceTitle(latest.source)+' вимкнено. Увімкніть його в налаштуваннях.');return;}card.dismissed=true;box.remove();loadOnline(card.movie,latest);});
     }
@@ -36135,6 +36177,8 @@
     var css=document.createElement('style');css.id='stels-resume-style';css.textContent=
       '.stels-resume-slot{box-sizing:border-box;min-width:0;width:100%;flex-shrink:0}.stels-resume-wide{margin:.6em 0 .85em;clear:both;flex-basis:100%}.stels-resume-outside{padding:0 1em}.stels-resume-root-wide{flex-basis:100%}.stels-resume-bar{position:relative;margin:.35em 0 .45em;color:#fff;pointer-events:none}.stels-resume-time{text-align:right;font-size:.9em;font-weight:600;padding:.15em .2em .3em;text-shadow:0 1px 5px #000}.stels-resume-track{height:.38em;border-radius:.3em;background:rgba(160,160,160,.45);overflow:hidden}.stels-resume-track i{display:block;height:100%;background:#16c840}.stels-resume-question{padding:.75em .95em;margin:0 0 .7em;background:rgba(20,25,23,.94);border:1px solid rgba(22,200,64,.45);border-radius:.75em;box-sizing:border-box}.stels-resume-title{font-size:1.04em;font-weight:600;line-height:1.2}.stels-resume-details{font-size:.84em;opacity:.82;margin:.35em 0 0;word-break:break-word}.stels-resume-actions{display:flex;justify-content:center;margin-top:.7em}.stels-resume-actions>div{display:block;width:100%;max-width:19em;padding:.72em 1em;text-align:center;border-radius:.5em;background:#15793c;font-weight:600;box-sizing:border-box}.stels-resume-actions .focus,.stels-resume-actions>div:hover{outline:2px solid #fff;color:#fff}.stels-resume-next-episode{display:inline-flex;flex-wrap:wrap;align-items:center;max-width:100%;box-sizing:border-box;padding:.48em .75em;margin:.35em 0 .7em;border-radius:.5em;border:1px solid rgba(22,200,64,.45);background:rgba(20,25,23,.85);line-height:1.35;vertical-align:top}.stels-resume-next-label{font-size:.88em;opacity:.85}.stels-resume-next-date{font-size:1em;font-weight:600;color:#42df76;margin-left:.65em}.stels-resume-next-number{font-size:.85em;opacity:.8;margin-left:.8em}.stels-resume-wide .stels-resume-question{padding:.55em .85em;margin-bottom:0}.stels-resume-wide .stels-resume-actions{margin-top:.4em}@supports(display:grid){.stels-resume-wide .stels-resume-question{display:grid;grid-template-columns:minmax(0,1fr) minmax(10em,19em) minmax(0,1fr);align-items:center;column-gap:.8em}.stels-resume-wide .stels-resume-actions{margin-top:0}.stels-resume-wide .stels-resume-actions>div{max-width:none}}';
     document.head.appendChild(css);
+    // Lampa creates a new full_start controller whenever its row is toggled.
+    if(Lampa.Controller.listener&&Lampa.Controller.listener.follow)Lampa.Controller.listener.follow('toggle',function(){stelsResumeInstallNav();});
     Lampa.Listener.follow('full',function(e){if(!e||e.type!=='complite'||!e.data||!e.data.movie||!e.object||!e.object.activity)return;var card={movie:e.data.movie,activity:e.object.activity,root:e.object.activity.render(),dismissed:false,focused:false};var old=stelsResumeCards.filter(function(x){return x.activity===card.activity&&x.root[0]===card.root[0]&&stelsResumeId(x.movie)===stelsResumeId(card.movie);})[0];if(old){card=old;card.movie=e.data.movie;}stelsResumeCard=card;stelsResumeCards=stelsResumeCards.filter(function(x){return x.activity!==card.activity;}).slice(-7);stelsResumeCards.push(card);setTimeout(function(){if(stelsResumeCard===card)stelsResumeRefreshCard();},250);if(stelsResumeSync)stelsResumeSync('open');});
     Lampa.Listener.follow('activity',function(e){if(!e||e.component!=='full')return;if(e.type==='destroy'){stelsResumeCards=stelsResumeCards.filter(function(x){return !e.object||x.activity!==e.object.activity;});return;}if(e.type==='start'||e.type==='archive'){var a=e.object&&e.object.activity;var card=stelsResumeCards.filter(function(x){return x.activity===a;})[0];if(card)stelsResumeCard=card;setTimeout(stelsResumeRefreshCard,200);}});
     var resizeTimer=0;window.addEventListener('resize',function(){clearTimeout(resizeTimer);resizeTimer=setTimeout(stelsResumeRefreshCard,180);});
