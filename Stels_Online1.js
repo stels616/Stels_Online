@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.216",
+  var STELS_ONLINE_VERSION = "1.1.217",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -2507,7 +2507,7 @@
       storage: stelsStorageSnapshot()
     };
     return (
-      "Stels_Online debug log\n\nAd diagnostics (newest session):\n" +
+      "Stels_Online debug log\n\nPicture diagnostics 1.1.217:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
       stelsSafeJson(
         (function () {
           try {
@@ -36333,12 +36333,20 @@
   }
 
   // Stels video quality. No changes to media URLs, CORS mode, playback rate or audio.
+  var stelsPictureHistory=[];
   function stelsQualityInstall() {
     var title = "Налаштування якості", key = "stels_online_picture_v1";
+    var ua=window.navigator && window.navigator.userAgent || "";
+    var legacy=/Tizen[ \/]4(?:\.|\b)/i.test(ua),mobile=legacy || /Android|Tizen/i.test(ua);
+    function report(event,data){
+      stelsPictureHistory.push({time:new Date().toISOString(),event:event,data:data});
+      if(stelsPictureHistory.length>24)stelsPictureHistory.shift();
+    }
     var fields = [
-      ["fps","Інтерполяція відео",[0,30,60],["Вимкнено","30 кадрів/с","60 кадрів/с"]],
+      ["fps","Інтерполяція з компенсацією руху",[0,30,60],["Вимкнено","30 кадрів/с","60 кадрів/с"]],
       ["size","Апскейлінг",[0,1080,1440,2160],["Вимкнено","1080p · 1920×1080","2K · 2560×1440","4K · 3840×2160"]],
-      ["sharp","Чіткість",[0,1,2,3,4],["Вимкнено","Легка","Середня","Висока","Максимальна"]]
+      ["sharp","Чіткість",[0,1,2,3,4],["Вимкнено","Легка","Середня","Висока","Максимальна"]],
+      ["nn","Метод апскейлінгу",[0,1],["Catmull-Rom","Нейромережа CNN · виберіть роздільність"]]
     ];
     var cfg = {}, active, blocked, reason = "", status = "", timer;
     function read(saved) {
@@ -36348,10 +36356,15 @@
       });
     }
     read(Lampa.Storage.get(key,{}));
+    if(legacy){
+      fields[0][3][2]="60 кадрів/с · на Tizen 4 до 30";
+      fields[1][3][2]="2K · на Tizen 4 до 1080p";
+      fields[1][3][3]="4K · на Tizen 4 до 1080p";
+    }
     function label(f) { return f[3][f[2].indexOf(cfg[f[0]])]; }
     function enabled() { return cfg.fps || cfg.size || cfg.sharp; }
     function save() {
-      Lampa.Storage.set(key,{fps:cfg.fps,size:cfg.size,sharp:cfg.sharp});
+      Lampa.Storage.set(key,{fps:cfg.fps,size:cfg.size,sharp:cfg.sharp,nn:cfg.nn});
       stop();
       blocked = null;
       sync();
@@ -36463,7 +36476,7 @@
     function fail(s,msg) {
       if (s!==active) return;
       blocked=s.v;
-      reason=msg;
+      reason=msg;report("fallback",{reason:msg});
       stop();
       status=msg;
       if (/CORS|WebGL недоступний|можливості GPU/.test(msg)) {
@@ -36510,14 +36523,113 @@
     setInterval(function(){if(enabled()) sync();panel();},1000);
     sync();
 
+    // Forward/backward block matching in a compact luma search grid.
+    // Store eighth-pixel vectors (biased signed) and consistency in RGBA8.
+    function motionGrid(W,H) {
+      var cols=W/4,rows=H/4,len=cols*rows,out=new Uint8Array(len*4);
+      var ax=new Float32Array(len),ay=new Float32Array(len),bx=new Float32Array(len),by=new Float32Array(len);
+      var costs=new Float32Array(len);
+      function sad(a,b,p,d) {
+        var sum=0;
+        for(var i=0;i<4;i++,p+=W){
+          var q=p+d;
+          sum+=Math.abs(a[p]-b[q])+Math.abs(a[p+1]-b[q+1])+Math.abs(a[p+2]-b[q+2])+Math.abs(a[p+3]-b[q+3]);
+        }
+        return sum;
+      }
+      function search(a,b,xs,ys,save) {
+        var n=0;
+        for(var y=0;y<H;y+=4)for(var x=0;x<W;x+=4,n++){
+          var p=y*W+x,best=sad(a,b,p,0),u=0,v=0;
+          if(best>48){
+            // Spatial predictors, then coarse-to-fine local search.
+            for(var pass=-1;pass<3;pass++){
+              var step=pass<0?0:4>>pass,ox=u,oy=v;
+              for(var k=0;k<(pass<0?2:9);k++){
+                var dx,dy;
+                if(pass<0){
+                  if(k?!y:!x)continue;
+                  var j=n-(k?cols:1);
+                  dx=Math.round(xs[j]);dy=Math.round(ys[j]);
+                } else {
+                  if(k===4)continue;
+                  dx=ox+(k%3-1)*step;dy=oy+(Math.floor(k/3)-1)*step;
+                }
+                if(x+dx<0||y+dy<0||x+dx>W-4||y+dy>H-4||Math.abs(dx)>12||Math.abs(dy)>12)continue;
+                var e=sad(a,b,p,dx+dy*W)+4*(Math.abs(dx)+Math.abs(dy));
+                if(e<best){u=dx;v=dy;best=e;}
+              }
+              if(best<18)break;
+            }
+            var at=p+u+v*W,base=sad(a,b,p,at-p);
+            if(base>0){
+              for(var axis=0;axis<2;axis++){
+                var z=axis?y+v:x+u;
+                if(z<1||z>=(axis?H:W)-4)continue;
+                var inc=axis?W:1,l=sad(a,b,p,at-p-inc),r=sad(a,b,p,at-p+inc);
+                var sub=Math.max(-.5,Math.min(.5,.5*(l-r)/Math.max(1,l+r-2*base)));
+                if(axis)v+=sub;else u+=sub;
+              }
+            }
+          }
+          xs[n]=u;ys[n]=v;if(save)costs[n]=best/16;
+        }
+      }
+      function estimate(a,b) {
+        search(a,b,ax,ay,true);search(b,a,bx,by,false);
+        var sum=0;
+        for(var n=0;n<len;n++){
+          var x=n%cols,y=Math.floor(n/cols);
+          var j=Math.max(0,Math.min(cols-1,Math.round(x+ax[n]/4)))+
+                cols*Math.max(0,Math.min(rows-1,Math.round(y+ay[n]/4)));
+          var err=Math.abs(ax[n]+bx[j])+Math.abs(ay[n]+by[j]);
+          var trust=Math.max(0,1-costs[n]/32)*Math.max(0,1-err/3);
+          out[n*4]=128+Math.round(ax[n]*8);out[n*4+1]=128+Math.round(ay[n]*8);
+          out[n*4+2]=Math.round(trust*255);out[n*4+3]=255;
+          sum+=costs[n];
+        }
+        return sum/len;
+      }
+      return {estimate:estimate,data:out};
+    }
+    // Residual CNN trained on paired 2x luminance patches. 3x3 convolution,
+    // 12 ReLU channels and a 1x1 projection. No external runtime or downloads.
+    function neuralSource(){
+      var weights=[[[0.428566, -0.582707, -0.356306, -0.00066, 0.11024, 0.007448, -0.440701, 0.184815], [-0.297086, 0.110154, 0.331525, -0.27391, -0.612876, 0.305836, -0.058564, 0.061455], [-0.213384, 0.770914, -0.093751, 0.280753, 0.756767, -0.14514, 0.198501, -0.068253], [-0.332906, 0.00773, 0.167819, 0.373738, 0.200027, -0.123215, 0.870867, -0.042157], [0.059575, -0.339526, -0.314545, -0.194881, -0.384987, -0.027239, -0.347133, 0.020146], [0.022607, -0.84781, 0.133949, -0.659146, -0.518808, -0.421004, -0.719166, -0.11861], [0.323809, 0.121315, -0.000591, -0.077033, 0.631705, 0.429628, -0.168103, 0.064246], [0.416983, -0.795557, 0.365744, 0.424061, -0.189182, 0.247994, 0.268828, -0.147224], [-0.324255, -0.2095, -0.250817, -0.809645, -0.244839, -0.084402, -0.342346, -0.063639], [-0.529625, -0.098976, -0.302358, -0.000869, -0.381523, 0.004883, 0.171309, -0.696789], [0.125767, 0.14647, -0.053667, 0.165108, -0.283359, -0.427796, 0.497331, 0.120456], [0.087668, 0.77718, 0.192981, 0.875697, -0.031757, 0.146964, 0.761657, 0.43262]], [0.110844, 0.151495, -0.173125, -0.0978, 0.091691, 0.200225, -0.164089, -0.065397, 0.104705, 0.082842, -0.086242, -0.170747]];
+      function num(x){return x.toFixed(6);}
+      var lines=["float neural(vec3 center){float y=dot(center,L);"];
+      var offsets=[[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1],[1,1]];
+      for(var j=0;j<2;j++){
+        var inputs=offsets.slice(j*4,j*4+4).map(function(o){
+          return "dot(at(uv+vec2("+o[0]+".0,"+o[1]+".0)*dx*.5),L)-y";
+        });
+        lines.push("vec4 x"+j+"=vec4("+inputs.join(",")+");");
+      }
+      lines.push("float z=0.;");
+      weights[0].forEach(function(row,i){
+        lines.push("z+=("+num(weights[1][i])+")*max(0.,dot(x0,vec4("+row.slice(0,4).map(num).join(",")+"))+dot(x1,vec4("+row.slice(4).map(num).join(",")+")));");
+      });
+      lines.push("return clamp(z,-.12,.12);}");
+      return lines.join("\n");
+    }
+
     function render(s,v) {
+      var fps=legacy?Math.min(30,cfg.fps):cfg.fps;
+      var target=legacy?Math.min(1080,cfg.size):cfg.size;
+      if(legacy && (v.videoWidth>1920 || v.videoHeight>1080))throw Error("Tizen 4 · джерело понад 1080p");
+      if(!cfg.sharp && !fps && legacy && (v.videoWidth>=target*16/9 || v.videoHeight>=target))
+        throw Error("Tizen 4 · межа обробки 1080p");
       if (!cfg.fps && !cfg.sharp && (v.videoWidth>=cfg.size*16/9 || v.videoHeight>=cfg.size))
         throw Error("відео вже має вибрану або вищу роздільність");
+      if(mobile && v.videoWidth*v.videoHeight>3840*2160)throw Error("розмір кадру перевищує можливості GPU");
       var c=document.createElement("canvas"), gl=c.getContext("webgl",{alpha:false,depth:false,antialias:false,preserveDrawingBuffer:false});
+      if(!gl && legacy)gl=c.getContext("experimental-webgl",{alpha:false,depth:false,antialias:false});
       if (!gl) throw Error("WebGL недоступний");
       var raf=0,cb=0,dead=false,tex=[],program=gl.createProgram(),buf=gl.createBuffer();
       s.dispose=function(){
         dead=true;
+        if(stage)stage.width=0;
+        if(probe)probe.width=0;
         cancelAnimationFrame(raf);
         if(cb && v.cancelVideoFrameCallback) v.cancelVideoFrameCallback(cb);
         if(c.parentNode)c.parentNode.removeChild(c);
@@ -36527,7 +36639,9 @@
         if(ext && !gl.isContextLost())ext.loseContext();
       };
       c.addEventListener("webglcontextlost",function(){fail(s,"Оригінал · втрачено WebGL");});
-      var w=v.videoWidth,h=v.videoHeight,scale=Math.max(1,Math.min(cfg.size*16/9/w,cfg.size/h));
+      var w=v.videoWidth,h=v.videoHeight,scale=Math.max(1,Math.min(target*16/9/w,target/h));
+      var useNN=cfg.nn===1 && scale>1;
+      report("start",{input:[w,h],fps:fps,target:target,cnn:!!useNN,legacy:legacy,upload:mobile?"RGBA":"canvas",frameCallback:!!v.requestVideoFrameCallback});
       c.width=Math.round(w*scale); c.height=Math.round(h*scale);
       var limit=gl.getParameter(gl.MAX_TEXTURE_SIZE),dims=gl.getParameter(gl.MAX_VIEWPORT_DIMS);
       if(Math.max(w,h)>limit || c.width>dims[0] || c.height>dims[1] || gl.drawingBufferWidth!==c.width || gl.drawingBufferHeight!==c.height)
@@ -36550,12 +36664,31 @@
       // Separable Catmull-Rom with bilinear middle taps and bounded overshoot.
       shader(gl.FRAGMENT_SHADER,[
         "#ifdef GL_FRAGMENT_PRECISION_HIGH","precision highp float;","#else","precision mediump float;","#endif",
-        "varying vec2 uv; uniform sampler2D latest,older; uniform float phase,gain; uniform vec2 dx;",
-        "vec3 at(vec2 p){vec3 a=texture2D(latest,p).rgb;",
-        cfg.fps?"if(phase<1.)return mix(texture2D(older,p).rgb,a,phase);":"",
-        "return a;}",
-        "void main(){vec3 color=at(uv);",
-        scale>1?[
+        "varying vec2 uv; uniform sampler2D latest,older,flowMap; uniform float phase,gain; uniform vec2 dx,grid;",
+        "const vec3 L=vec3(.299,.587,.114);vec2 shift; float blend;",
+        "vec3 at(vec2 p){",
+        cfg.fps?[
+          "if(blend<=0.)return texture2D(older,p-shift*phase).rgb;",
+          "if(blend<1.)return mix(texture2D(older,p-shift*phase).rgb,texture2D(latest,p+shift*(1.-phase)).rgb,blend);"
+        ].join("\n"):"",
+        "return texture2D(latest,p+shift*(1.-phase)).rgb;}",
+        useNN?neuralSource():"",
+        "void main(){shift=vec2(0.);blend=1.;",
+        cfg.fps?[
+          "if(phase<1.){",
+          "vec3 m=texture2D(flowMap,uv).rgb;",
+          "vec2 d=(m.rg*255.-128.)*grid;",
+          "m=texture2D(flowMap,uv-phase*d).rgb;",
+          "d=(m.rg*255.-128.)*grid;",
+          "vec3 diff=abs(texture2D(older,uv-phase*d).rgb-texture2D(latest,uv+(1.-phase)*d).rgb);",
+          "float residual=max(diff.r,max(diff.g,diff.b));",
+          // A wrong correspondence must never crossfade two separate outlines.
+          "if(m.b>.34 && residual<.115){shift=d;blend=phase;}",
+          "else{blend=step(.5,phase);}",
+          "}"
+        ].join("\n"):"",
+        "vec3 color=at(uv);",
+        useNN?"color+=neural(color);":scale>1?[
           "vec2 q=uv/dx-.5,f=fract(q),base=(floor(q)+.5)*dx;",
           "vec2 a=-.5*f*(1.-f)*(1.-f),d=-.5*f*f*(1.-f),b=1.-a-d;",
           "vec2 mid=base+dx*((.5+f*(2.-1.5*f))*f/b),lo=base-dx,hi=base+2.*dx;",
@@ -36580,40 +36713,100 @@
       function uni(n){return gl.getUniformLocation(program,n);}
       var phase=uni("phase"),latest=uni("latest"),older=uni("older");
       gl.uniform2f(uni("dx"),1/w,1/h);gl.uniform1f(uni("gain"),cfg.sharp*.38);
-      for(var i=0;i<(cfg.fps?2:1);i++){
+      for(var i=0;i<(cfg.fps?3:1);i++){
         tex.push(gl.createTexture());gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,tex[i]);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,i===2?1:w,i===2?1:h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
       }
       var idx=0,lastMedia=null,stamp=0,span=0,due=0,lastAlign=0,lastDraw=0,count=0,start=0,rate=0,slow=0;
-      var nativeFrames=typeof v.requestVideoFrameCallback==="function",lastCount=-1,dirty=false,prev=null;
-      var probe=document.createElement("canvas");probe.width=16;probe.height=9;
-      var ctx=cfg.fps && probe.getContext("2d",{willReadFrequently:true});
-      function cut(){
-        if(!ctx)return false;
-        ctx.drawImage(v,0,0,16,9);
-        var data=ctx.getImageData(0,0,16,9).data,sum=0;
-        if(prev)for(var j=0;j<data.length;j+=4)
-          sum+=Math.abs(data[j]-prev[j])+Math.abs(data[j+1]-prev[j+1])+Math.abs(data[j+2]-prev[j+2]);
-        prev=data;return sum>16*9*3*42;
+      var nativeFrames=typeof v.requestVideoFrameCallback==="function",lastCount=-1,dirty=false;
+      // Never upload the hardware decoder's video surface directly. A single
+      // snapshot feeds both the validator and GL, including on older WebViews.
+      var stage=document.createElement("canvas");stage.width=w;stage.height=h;
+      var rgb=stage.getContext("2d",{willReadFrequently:mobile});
+      var W=legacy?96:mobile?144:192,H=Math.max(16,Math.min(192,Math.round(W*h/w/4)*4));
+      var probe=document.createElement("canvas");probe.width=W;probe.height=H;
+      var ctx=probe.getContext("2d",{willReadFrequently:true});
+      if(!ctx||!rgb)throw Error("Canvas 2D недоступний");
+      var flow=cfg.fps?motionGrid(W,H):null,gray=new Uint8Array(W*H),prior=new Uint8Array(W*H);
+      var blackRun=0,smoothDuration=0,missed=0;
+      var ready=false,bad=0,rejected=0,cuts=0,pairs=0,generated=0,firstFrame=true;
+      if(flow){
+        gl.activeTexture(gl.TEXTURE0+2);
+        // Filtering vectors across foreground/background boundaries creates false motion.
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+        gl.uniform1i(uni("flowMap"),2);gl.uniform2f(uni("grid"),1/(8*W),1/(8*H));
+        gl.activeTexture(gl.TEXTURE0+2);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,W/4,H/4,0,gl.RGBA,gl.UNSIGNED_BYTE,flow.data);
       }
       function capture(now,media){
+        if(v.readyState<2 || v.seeking)return;
+        var began=performance.now();
+        rgb.drawImage(v,0,0,w,h);
+        ctx.drawImage(stage,0,0,W,H);
+        var pixels=ctx.getImageData(0,0,W,H).data;
         var delta=(media-lastMedia)*1000/(v.playbackRate||1);
-        span=cfg.fps && !cut() && lastMedia!==null && delta>1000/cfg.fps+1 && delta<130 && now-stamp<160 ? delta : 0;
-        lastMedia=media;stamp=now;dirty=true;
+        var sum=0,green=0,validPixels=0,black=0;
+        for(var j=0,p=0;j<pixels.length;j+=4,p++){
+          var r=pixels[j],g=pixels[j+1],b=pixels[j+2];
+          if(pixels[j+3]>240)validPixels++;
+          if(g>80 && r<22 && b<22)green++;
+          if(r+g+b<12)black++;
+          gray[p]=(77*r+150*g+29*b)>>8;
+          sum+=Math.abs(prior[p]-gray[p]);
+        }
+        var total=W*H;
+        if(validPixels<total*.95 || (green>total*.35 && green+black>total*.94)){
+          bad++;rejected++;span=0;dirty=false;ready=false;
+          if(bad===1)report("reject",{green:green,opaque:validPixels,total:total});
+          if(bad>=3)throw Error("повторні пошкоджені кадри");
+          return;
+        }
+        // A hardware overlay can return opaque black pixels to the TV browser.
+        if(legacy && black===total){
+          blackRun++;span=0;dirty=false;ready=false;c.style.display="none";
+          if(blackRun>90)throw Error("Tizen · відеошар недоступний");
+          return;
+        }
+        blackRun=0;bad=0;
+        if(!nativeFrames && ready && !sum && !v.paused && delta<150)return;
+        if(!nativeFrames && delta>12 && delta<90){
+          smoothDuration=smoothDuration?smoothDuration*.78+delta*.22:delta;
+          delta=smoothDuration;
+        }
+        var match=ready && cfg.fps && delta>1000/fps+1 && delta<130 && now-stamp<160 && !v.paused;
+        span=0;
+        if(match && sum/total<48 && flow.estimate(prior,gray)<24){
+          span=delta;pairs++;
+          gl.activeTexture(gl.TEXTURE0+2);
+          gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,W/4,H/4,gl.RGBA,gl.UNSIGNED_BYTE,flow.data);
+        }else if(match)cuts++;
+        var swap=prior;prior=gray;gray=swap;
+        ready=true;lastMedia=media;stamp=now;dirty=true;
         if(cfg.fps)idx=1-idx;
         gl.activeTexture(gl.TEXTURE0+idx);
-        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,v);
+        if(mobile){
+          var rgba=rgb.getImageData(0,0,w,h).data;
+          gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(rgba.buffer,rgba.byteOffset,rgba.byteLength));
+        }else gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,stage);
+        if(gl.getError()!==gl.NO_ERROR)throw Error("помилка запису текстури");
         gl.uniform1i(latest,idx);gl.uniform1i(older,1-idx);
+        var cost=performance.now()-began;
+        missed=cost>55?missed+1:Math.max(0,missed-1);
+        if(missed>=5)throw Error("пристрій не встигає обробляти кадри");
       }
       function draw(now){
+        if(!ready)return;
         if(!lastAlign || now-lastAlign>250){align();lastAlign=now;}
         var t=span && !v.paused?Math.min(1,Math.max(0,(now-stamp)/span)):1;
         gl.uniform1f(phase,t);gl.drawArrays(gl.TRIANGLES,0,3);
-        if(!count && gl.getError()!==gl.NO_ERROR)throw Error("GPU не обробив кадр");
+        if(t>0 && t<1)generated++;
+        if(gl.getError()!==gl.NO_ERROR)throw Error("GPU не обробив кадр");
+        if(firstFrame){report("first-frame",{width:c.width,height:c.height});firstFrame=false;}
         if(!c.parentNode)v.parentNode.insertBefore(c,v.nextSibling);
         c.style.display="block";
         dirty=t<1;
@@ -36621,12 +36814,16 @@
         count++;
         if(now-start>=1500){
           rate=Math.round(count*1000/(now-start));
-          slow=rate<12 && !v.paused && now-lastDraw<300?slow+1:0;
+          report("stats",{renderFPS:rate,motionPairs:pairs,intermediate:generated,skippedPairs:cuts,rejected:rejected});
+          if(fps===60 && rate<42 && pairs>10){
+            fps=30;due=0;report("adapt",{fps:30,reason:"render-rate"});
+          }
+          slow=rate<14 && !v.paused && v.readyState>=3?slow+1:0;
           if(slow>=2)throw Error("низька швидкість обробки");
           count=0;start=now;
         }
         lastDraw=now;
-        status=w+"×"+h+" → "+c.width+"×"+c.height+(v.paused?" · пауза":rate?" · "+rate+" кадрів/с":" · WebGL");
+        status=(legacy?"Tizen 4 · ":"")+(useNN?"CNN · ":"")+(fps?"Рух "+fps+" · ":"")+w+"×"+h+" → "+c.width+"×"+c.height+(v.paused?" · пауза":rate?" · "+rate+" кадрів/с":" · WebGL");
       }
       function error(err){fail(s,"Оригінал · "+(err.name==="SecurityError"?"немає доступу до кадрів (CORS)":err.message));}
       function valid(){
@@ -36647,19 +36844,19 @@
         if(!valid())return;
         try {
           if(!nativeFrames && !v.paused && v.readyState>=2){
-            var n=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality().totalVideoFrames:v.webkitDecodedFrameCount;
-            if(n>0?n!==lastCount:now-stamp>=39){lastCount=n;capture(now,v.currentTime);}
+            var n=typeof v.getVideoPlaybackQuality==="function"?v.getVideoPlaybackQuality().totalVideoFrames:v.webkitDecodedFrameCount;
+            if(n>0?n!==lastCount:now-stamp>=22 && v.currentTime!==lastMedia){lastCount=n;capture(now,v.currentTime);}
           }
           if(v.paused && (dirty || !wasPaused)){span=0;draw(now);start=0;count=0;slow=0;}
           else if(!v.paused && wasPaused){start=0;count=0;due=0;}
           else if(!v.paused && (!span || now>=due-1.5)){
             if(dirty)draw(now);
-            if(span){var step=1000/cfg.fps;due=due>now-step?due+step:now+step;}
+            if(span){var step=1000/fps;due=due>now-step?due+step:now+step;}
             else due=0;
           }
           wasPaused=v.paused;
           if(now-lastAlign>300){align();lastAlign=now;}
-          if(!v.paused && now-stamp>500 && v.readyState>=2){capture(now,v.currentTime);span=0;draw(now);}
+          if(!v.paused && now-stamp>500 && v.readyState>=2){if(!bad)capture(now,v.currentTime);span=0;draw(now);}
           raf=requestAnimationFrame(tick);
         } catch(err){error(err);}
       }
