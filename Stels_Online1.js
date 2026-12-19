@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.194",
+  var STELS_ONLINE_VERSION = "1.1.216",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -36332,6 +36332,344 @@
     Lampa.Settings.listener.follow('open',function(e){if(e.name==='stels_online'){e.body.find('[data-name=stels_cloud_open]').off('hover:enter').on('hover:enter',function(){Lampa.Settings.create('stels_cloud');});return;}if(e.name!=='stels_cloud')return;e.body.find('[data-name="stels_cloud_sync"]').off('hover:enter').on('hover:enter',function(){enqueue("all",true);});e.body.find('[data-name="stels_cloud_status"] .settings-param__name').text(get(prefix+'status','Ще не синхронізовано'));});
   }
 
+  // Stels video quality. No changes to media URLs, CORS mode, playback rate or audio.
+  function stelsQualityInstall() {
+    var title = "Налаштування якості", key = "stels_online_picture_v1";
+    var fields = [
+      ["fps","Інтерполяція відео",[0,30,60],["Вимкнено","30 кадрів/с","60 кадрів/с"]],
+      ["size","Апскейлінг",[0,1080,1440,2160],["Вимкнено","1080p · 1920×1080","2K · 2560×1440","4K · 3840×2160"]],
+      ["sharp","Чіткість",[0,1,2,3,4],["Вимкнено","Легка","Середня","Висока","Максимальна"]]
+    ];
+    var cfg = {}, active, blocked, reason = "", status = "", timer;
+    function read(saved) {
+      fields.forEach(function(f) {
+        var n = Number((saved || {})[f[0]]);
+        cfg[f[0]] = f[2].indexOf(n) < 0 ? 0 : n;
+      });
+    }
+    read(Lampa.Storage.get(key,{}));
+    function label(f) { return f[3][f[2].indexOf(cfg[f[0]])]; }
+    function enabled() { return cfg.fps || cfg.size || cfg.sharp; }
+    function save() {
+      Lampa.Storage.set(key,{fps:cfg.fps,size:cfg.size,sharp:cfg.sharp});
+      stop();
+      blocked = null;
+      sync();
+    }
+    function open(back) {
+      function main() {
+        var items = fields.map(function(f) { return {title:f[1],subtitle:label(f),field:f}; });
+        items.push({title:"Стан обробки",subtitle:status || "Очікування відео",info:true},
+                   {title:"Вимкнути всі ефекти",reset:true});
+        Lampa.Select.show({title:title,items:items,onBack:back,onSelect:function(item) {
+          if (item.reset) { read({}); save(); return main(); }
+          if (item.info) { sync(); return main(); }
+          var f = item.field;
+          Lampa.Select.show({title:f[1],items:f[2].map(function(n,i) {
+            return {title:f[3][i],value:n,selected:cfg[f[0]]===n};
+          }),onBack:main,onSelect:function(choice) {
+            cfg[f[0]]=choice.value;
+            save();
+            main();
+          }});
+        }});
+      }
+      main();
+    }
+    function launch() {
+      var ctl = Lampa.Controller.enabled().name;
+      open(function(){ Lampa.Controller.toggle(ctl); });
+    }
+    function video() {
+      var v = document.querySelector("video.player-video__video,.player-video video,.player video");
+      if (!v) try { v = Lampa.PlayerVideo.video(); v = v && (v[0] || v); } catch(ignore) {}
+      return v && v.tagName==="VIDEO" && document.body.contains(v) ? v : null;
+    }
+    Lampa.Settings.listener.follow("open",function(e) {
+      if (!e.body || !/^(stels_online|player|player_settings)$/.test(e.name)) return;
+      var row = e.body.find('[data-name="stels_online_picture"]');
+      if (!row.length) {
+        var first = e.body.find(".settings-param").first();
+        if (!first.length) return;
+        row = $('<div class="settings-param selector" data-static="true" data-name="stels_online_picture"><div class="settings-param__name">'+title+'</div><div class="settings-param__descr">Інтерполяція, апскейлінг та чіткість</div></div>');
+        first.after(row);
+      }
+      row.off("hover:enter").on("hover:enter",launch);
+    });
+    // Extend the player's settings list only. Preserve all original item indices.
+    function isPlayerMenu(opts) {
+      if (!video()) return false;
+      var name=String(opts.title||"").trim();
+      if (/^(?:налаштування|настройки|параметри|параметры|settings|player settings|настройки плеера|налаштування плеєра|налаштування програвача|video settings|player_settings|settings_player)$/i.test(name)) return true;
+      var labels=opts.items.map(function(item){return item && item.title;}).join(" ");
+      return /швидкість|скорость|speed/i.test(labels) && /масштаб|пропорц|співвідношення|соотношение|aspect|scale|zoom|субтитр|subtitles/i.test(labels);
+    }
+    function installMenu() {
+      var select = Lampa.Select, original = select && select.show;
+      if (!original || original.stelsPicture) return;
+      select.show = function(opts) {
+        if (opts && Array.isArray(opts.items) && typeof opts.onSelect==="function" &&
+            isPlayerMenu(opts)) {
+          var copy = {}, args = Array.prototype.slice.call(arguments);
+          for (var k in opts) copy[k]=opts[k];
+          copy.items = opts.items.concat([{title:title,stelsPicture:true}]);
+          copy.onSelect = function(item) {
+            if (item && item.stelsPicture) return open(function(){select.show(opts);});
+            return opts.onSelect.apply(this,arguments);
+          };
+          args[0]=copy;
+          return original.apply(this,args);
+        }
+        return original.apply(this,arguments);
+      };
+      select.show.stelsPicture = true;
+    }
+    installMenu();
+    // Some builds use a dedicated DOM panel instead of Select.
+    function panel() {
+      var list = document.querySelector(".player-settings__body,.player-settings__list,.player-settings");
+      if (list && !list.querySelector(".stels-picture-entry")) {
+        var sample = list.querySelector(".player-settings__item.selector,.settings-param.selector");
+        if (sample) $('<div class="selector stels-picture-entry"></div>').addClass(sample.classList.contains("settings-param")?"settings-param":"player-settings__item").text(title).on("hover:enter",launch).appendTo(sample.parentNode);
+      }
+    }
+    function stop() {
+      if (active) { var old=active; active=null; old.dispose(); }
+      status="";
+    }
+    // A compositor filter can run without uploading cross-origin pixels to WebGL.
+    function filterOnly(v) {
+      if (!cfg.sharp || !window.CSS || !window.CSS.supports("filter","url(#stels-edges)")) return;
+      var ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg");
+      var f=document.createElementNS(ns,"filter"), kernel=document.createElementNS(ns,"feConvolveMatrix");
+      if (!("kernelMatrix" in kernel)) return;
+      var k=cfg.sharp*.075;
+      svg.setAttribute("width","0");svg.setAttribute("height","0");
+      svg.style.cssText="position:absolute;pointer-events:none";
+      f.setAttribute("id","stels-edges");f.setAttribute("color-interpolation-filters","sRGB");
+      kernel.setAttribute("order","3");kernel.setAttribute("preserveAlpha","true");
+      kernel.setAttribute("kernelMatrix",[0,-k,0,-k,1+4*k,-k,0,-k,0].join(" "));
+      f.appendChild(kernel);svg.appendChild(f);
+      var before=v.style.filter, current=getComputedStyle(v).filter;
+      document.body.appendChild(svg);
+      v.style.filter=(current && current!=="none"?current+" ":"")+"url(#stels-edges)";
+      var installed=v.style.filter;
+      active={v:v,dispose:function(){
+        if(v.style.filter===installed)v.style.filter=before;
+        if(svg.parentNode)svg.parentNode.removeChild(svg);
+      }};
+      status=reason.replace("Оригінал","Лише чіткість (SVG)");
+    }
+    function fail(s,msg) {
+      if (s!==active) return;
+      blocked=s.v;
+      reason=msg;
+      stop();
+      status=msg;
+      if (/CORS|WebGL недоступний|можливості GPU/.test(msg)) {
+        try {filterOnly(blocked);} catch(ignore) {}
+      }
+      try { stelsLog("picture-fallback",{reason:msg}); } catch(ignore) {}
+    }
+    function sync() {
+      clearTimeout(timer); timer=0;
+      if (!enabled()) { stop(); status="Ефекти вимкнено"; return; }
+      var v=video();
+      if (active && active.v!==v) stop();
+      if (!v || v.readyState<2 || !v.videoWidth || v.ended || v.seeking || document.hidden ||
+          document.fullscreenElement===v || document.pictureInPictureElement===v) {
+        stop(); status=v?"Оригінал · очікування доступних кадрів":"Очікування вбудованого плеєра"; return;
+      }
+      // A sibling canvas would cover captions composited by the browser.
+      var tracks=v.textTracks;
+      for(var ti=0;tracks && ti<tracks.length;ti++){
+        if(tracks[ti].mode==="showing" && /^(subtitles|captions)$/.test(tracks[ti].kind)){
+          stop();status="Оригінал · активні вбудовані субтитри";return;
+        }
+      }
+      if (active) return;
+      if (blocked===v) { status=reason; try {filterOnly(v);} catch(ignore) {} return; }
+      var s=active={v:v,dispose:function(){}};
+      try { render(s,v); } catch(err) { fail(s,"Оригінал · "+(err.name==="SecurityError"?"немає доступу до кадрів (CORS)":err.message)); }
+    }
+    function schedule(){ if (!timer) timer=setTimeout(sync,40); }
+    ["loadeddata","playing","seeked","pause","resize","enterpictureinpicture","leavepictureinpicture","fullscreenchange","visibilitychange"].forEach(function(name){
+      document.addEventListener(name,schedule,true);
+    });
+    document.addEventListener("resize",function(e){if(blocked===e.target){blocked=null;stop();schedule();}},true);
+    ["loadstart","emptied","seeking","ended","error"].forEach(function(name){
+      document.addEventListener(name,function(e){
+        if (name==="loadstart" || name==="emptied" || name==="ended") { if (blocked===e.target) blocked=null; }
+        if (active && active.v===e.target) stop();
+      },true);
+    });
+    if (Lampa.Player && Lampa.Player.listener) {
+      Lampa.Player.listener.follow("destroy",function(){stop();blocked=null;clearTimeout(timer);timer=0;});
+      Lampa.Player.listener.follow("start",schedule);
+    }
+    setInterval(function(){if(enabled()) sync();panel();},1000);
+    sync();
+
+    function render(s,v) {
+      if (!cfg.fps && !cfg.sharp && (v.videoWidth>=cfg.size*16/9 || v.videoHeight>=cfg.size))
+        throw Error("відео вже має вибрану або вищу роздільність");
+      var c=document.createElement("canvas"), gl=c.getContext("webgl",{alpha:false,depth:false,antialias:false,preserveDrawingBuffer:false});
+      if (!gl) throw Error("WebGL недоступний");
+      var raf=0,cb=0,dead=false,tex=[],program=gl.createProgram(),buf=gl.createBuffer();
+      s.dispose=function(){
+        dead=true;
+        cancelAnimationFrame(raf);
+        if(cb && v.cancelVideoFrameCallback) v.cancelVideoFrameCallback(cb);
+        if(c.parentNode)c.parentNode.removeChild(c);
+        tex.forEach(function(t){gl.deleteTexture(t);});
+        gl.deleteBuffer(buf); gl.deleteProgram(program);
+        var ext=gl.getExtension("WEBGL_lose_context");
+        if(ext && !gl.isContextLost())ext.loseContext();
+      };
+      c.addEventListener("webglcontextlost",function(){fail(s,"Оригінал · втрачено WebGL");});
+      var w=v.videoWidth,h=v.videoHeight,scale=Math.max(1,Math.min(cfg.size*16/9/w,cfg.size/h));
+      c.width=Math.round(w*scale); c.height=Math.round(h*scale);
+      var limit=gl.getParameter(gl.MAX_TEXTURE_SIZE),dims=gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+      if(Math.max(w,h)>limit || c.width>dims[0] || c.height>dims[1] || gl.drawingBufferWidth!==c.width || gl.drawingBufferHeight!==c.height)
+        throw Error("розмір кадру перевищує можливості GPU");
+      c.className="stels-picture-output"; c.setAttribute("aria-hidden","true");
+      c.style.cssText="position:absolute;pointer-events:none;display:none;margin:0;max-width:none;max-height:none;";
+      function align(){
+        var css=getComputedStyle(v);
+        c.style.left=v.offsetLeft+"px"; c.style.top=v.offsetTop+"px";
+        c.style.width=v.offsetWidth+"px"; c.style.height=v.offsetHeight+"px";
+        ["objectFit","objectPosition","transform","transformOrigin","zIndex","visibility","opacity","filter","borderRadius"].forEach(function(k){c.style[k]=css[k];});
+      }
+      function shader(type,src){
+        var sh=gl.createShader(type);
+        gl.shaderSource(sh,src);gl.compileShader(sh);
+        if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh)||"помилка шейдера");
+        gl.attachShader(program,sh);gl.deleteShader(sh);
+      }
+      shader(gl.VERTEX_SHADER,"attribute vec2 pos; varying vec2 uv; void main(){uv=pos*vec2(.5,-.5)+.5;gl_Position=vec4(pos,0.,1.);}");
+      // Separable Catmull-Rom with bilinear middle taps and bounded overshoot.
+      shader(gl.FRAGMENT_SHADER,[
+        "#ifdef GL_FRAGMENT_PRECISION_HIGH","precision highp float;","#else","precision mediump float;","#endif",
+        "varying vec2 uv; uniform sampler2D latest,older; uniform float phase,gain; uniform vec2 dx;",
+        "vec3 at(vec2 p){vec3 a=texture2D(latest,p).rgb;",
+        cfg.fps?"if(phase<1.)return mix(texture2D(older,p).rgb,a,phase);":"",
+        "return a;}",
+        "void main(){vec3 color=at(uv);",
+        scale>1?[
+          "vec2 q=uv/dx-.5,f=fract(q),base=(floor(q)+.5)*dx;",
+          "vec2 a=-.5*f*(1.-f)*(1.-f),d=-.5*f*f*(1.-f),b=1.-a-d;",
+          "vec2 mid=base+dx*((.5+f*(2.-1.5*f))*f/b),lo=base-dx,hi=base+2.*dx;",
+          "vec3 cubic= a.y*(a.x*at(lo)+b.x*at(vec2(mid.x,lo.y))+d.x*at(vec2(hi.x,lo.y)))",
+          "+b.y*(a.x*at(vec2(lo.x,mid.y))+b.x*at(mid)+d.x*at(vec2(hi.x,mid.y)))",
+          "+d.y*(a.x*at(vec2(lo.x,hi.y))+b.x*at(vec2(mid.x,hi.y))+d.x*at(hi));",
+          "color=clamp(cubic,color-.075,color+.075);"
+        ].join("\n"):"",
+        cfg.sharp?[
+          "vec3 blur=.25*(at(uv+vec2(dx.x,0.))+at(uv-vec2(dx.x,0.))+at(uv+vec2(0.,dx.y))+at(uv-vec2(0.,dx.y)));",
+          "float detail=dot(color-blur,vec3(.2126,.7152,.0722));",
+          "color+=clamp(detail*gain*smoothstep(.003,.018,abs(detail)),-.095,.095);"
+        ].join("\n"):"",
+        "gl_FragColor=vec4(color,1.);}"].join("\n"));
+      gl.linkProgram(program);
+      if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error("помилка програми WebGL");
+      gl.useProgram(program); gl.viewport(0,0,c.width,c.height);
+      gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+      gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+      var loc=gl.getAttribLocation(program,"pos");
+      gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+      function uni(n){return gl.getUniformLocation(program,n);}
+      var phase=uni("phase"),latest=uni("latest"),older=uni("older");
+      gl.uniform2f(uni("dx"),1/w,1/h);gl.uniform1f(uni("gain"),cfg.sharp*.38);
+      for(var i=0;i<(cfg.fps?2:1);i++){
+        tex.push(gl.createTexture());gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,tex[i]);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+      }
+      var idx=0,lastMedia=null,stamp=0,span=0,due=0,lastAlign=0,lastDraw=0,count=0,start=0,rate=0,slow=0;
+      var nativeFrames=typeof v.requestVideoFrameCallback==="function",lastCount=-1,dirty=false,prev=null;
+      var probe=document.createElement("canvas");probe.width=16;probe.height=9;
+      var ctx=cfg.fps && probe.getContext("2d",{willReadFrequently:true});
+      function cut(){
+        if(!ctx)return false;
+        ctx.drawImage(v,0,0,16,9);
+        var data=ctx.getImageData(0,0,16,9).data,sum=0;
+        if(prev)for(var j=0;j<data.length;j+=4)
+          sum+=Math.abs(data[j]-prev[j])+Math.abs(data[j+1]-prev[j+1])+Math.abs(data[j+2]-prev[j+2]);
+        prev=data;return sum>16*9*3*42;
+      }
+      function capture(now,media){
+        var delta=(media-lastMedia)*1000/(v.playbackRate||1);
+        span=cfg.fps && !cut() && lastMedia!==null && delta>1000/cfg.fps+1 && delta<130 && now-stamp<160 ? delta : 0;
+        lastMedia=media;stamp=now;dirty=true;
+        if(cfg.fps)idx=1-idx;
+        gl.activeTexture(gl.TEXTURE0+idx);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,v);
+        gl.uniform1i(latest,idx);gl.uniform1i(older,1-idx);
+      }
+      function draw(now){
+        if(!lastAlign || now-lastAlign>250){align();lastAlign=now;}
+        var t=span && !v.paused?Math.min(1,Math.max(0,(now-stamp)/span)):1;
+        gl.uniform1f(phase,t);gl.drawArrays(gl.TRIANGLES,0,3);
+        if(!count && gl.getError()!==gl.NO_ERROR)throw Error("GPU не обробив кадр");
+        if(!c.parentNode)v.parentNode.insertBefore(c,v.nextSibling);
+        c.style.display="block";
+        dirty=t<1;
+        if(!start)start=now;
+        count++;
+        if(now-start>=1500){
+          rate=Math.round(count*1000/(now-start));
+          slow=rate<12 && !v.paused && now-lastDraw<300?slow+1:0;
+          if(slow>=2)throw Error("низька швидкість обробки");
+          count=0;start=now;
+        }
+        lastDraw=now;
+        status=w+"×"+h+" → "+c.width+"×"+c.height+(v.paused?" · пауза":rate?" · "+rate+" кадрів/с":" · WebGL");
+      }
+      function error(err){fail(s,"Оригінал · "+(err.name==="SecurityError"?"немає доступу до кадрів (CORS)":err.message));}
+      function valid(){
+        if(dead)return false;
+        if(!document.body.contains(v)||v.videoWidth!==w||v.videoHeight!==h||v.seeking||v.ended||document.hidden){
+          stop();schedule();return false;
+        }
+        return true;
+      }
+      function frame(now,meta){
+        if(!valid())return;
+        try{
+          if(v.readyState>=2 && meta.mediaTime!==lastMedia)capture(meta.expectedDisplayTime||now,meta.mediaTime);
+          cb=v.requestVideoFrameCallback(frame);
+        }catch(err){error(err);}
+      }
+      function tick(now){
+        if(!valid())return;
+        try {
+          if(!nativeFrames && !v.paused && v.readyState>=2){
+            var n=v.getVideoPlaybackQuality?v.getVideoPlaybackQuality().totalVideoFrames:v.webkitDecodedFrameCount;
+            if(n>0?n!==lastCount:now-stamp>=39){lastCount=n;capture(now,v.currentTime);}
+          }
+          if(v.paused && (dirty || !wasPaused)){span=0;draw(now);start=0;count=0;slow=0;}
+          else if(!v.paused && wasPaused){start=0;count=0;due=0;}
+          else if(!v.paused && (!span || now>=due-1.5)){
+            if(dirty)draw(now);
+            if(span){var step=1000/cfg.fps;due=due>now-step?due+step:now+step;}
+            else due=0;
+          }
+          wasPaused=v.paused;
+          if(now-lastAlign>300){align();lastAlign=now;}
+          if(!v.paused && now-stamp>500 && v.readyState>=2){capture(now,v.currentTime);span=0;draw(now);}
+          raf=requestAnimationFrame(tick);
+        } catch(err){error(err);}
+      }
+      var wasPaused=v.paused,now=performance.now();
+      capture(now,v.currentTime);draw(now);
+      if(nativeFrames)cb=v.requestVideoFrameCallback(frame);
+      raf=requestAnimationFrame(tick);
+    }
+  }
+
   function initSettings() {
     var e = "<div>";
     ((e +=
@@ -36340,6 +36678,7 @@
       "</div>\n        </div>"),
       (e +=
         '\n        <div class="settings-param selector" data-name="stels_online_sources" data-static="true">\n            <div class="settings-param__name">Джерела</div>\n            <div class="settings-param__descr">Увімкнення або вимкнення джерел у меню Сортувати</div>\n            <div class="settings-param__status"></div>\n        </div>'),
+      (e += '<div class="settings-param selector" data-name="stels_online_picture" data-static="true"><div class="settings-param__name">Налаштування якості</div><div class="settings-param__descr">Інтерполяція, апскейлінг та чіткість</div></div>'),
       (e +=
         '\n        <div class="settings-param selector" data-name="stels_online_interface_settings" data-static="true">\n            <div class="settings-param__name">Налаштування інтерфейсу</div>\n            <div class="settings-param__descr">Вигляд карток серій: картки або список</div>\n            <div class="settings-param__status"></div>\n        </div>'),
       (e +=
@@ -40840,6 +41179,7 @@
         } catch (e) {}
       }
       (initMain(), initFilmix(), initSettings());
+      try { stelsQualityInstall(); } catch (err) { stelsLog("picture-init-error",{message:err.message}); }
       try { stelsInitCloud(); } catch (e) { stelsLog('cloud-init-error',{message:e.message}); }
       try {
         stelsInitUakino4kMenu();
