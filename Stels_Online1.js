@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.217",
+  var STELS_ONLINE_VERSION = "1.1.218",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -2507,7 +2507,7 @@
       storage: stelsStorageSnapshot()
     };
     return (
-      "Stels_Online debug log\n\nPicture diagnostics 1.1.217:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
+      "Stels_Online debug log\n\nPicture diagnostics 1.1.218:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
       stelsSafeJson(
         (function () {
           try {
@@ -36340,13 +36340,16 @@
     var legacy=/Tizen[ \/]4(?:\.|\b)/i.test(ua),mobile=legacy || /Android|Tizen/i.test(ua);
     function report(event,data){
       stelsPictureHistory.push({time:new Date().toISOString(),event:event,data:data});
-      if(stelsPictureHistory.length>24)stelsPictureHistory.shift();
+      if(stelsPictureHistory.length>48){
+        var drop=0;while(drop<stelsPictureHistory.length && stelsPictureHistory[drop].event!=="stats")drop++;
+        stelsPictureHistory.splice(drop<stelsPictureHistory.length?drop:0,1);
+      }
     }
     var fields = [
       ["fps","Інтерполяція з компенсацією руху",[0,30,60],["Вимкнено","30 кадрів/с","60 кадрів/с"]],
       ["size","Апскейлінг",[0,1080,1440,2160],["Вимкнено","1080p · 1920×1080","2K · 2560×1440","4K · 3840×2160"]],
       ["sharp","Чіткість",[0,1,2,3,4],["Вимкнено","Легка","Середня","Висока","Максимальна"]],
-      ["nn","Метод апскейлінгу",[0,1],["Catmull-Rom","Нейромережа CNN · виберіть роздільність"]]
+      ["nn","Метод апскейлінгу",[0,1,2],["Catmull-Rom","CNN · відновлення деталей","CNN · чіткі контури"]]
     ];
     var cfg = {}, active, blocked, reason = "", status = "", timer;
     function read(saved) {
@@ -36355,12 +36358,7 @@
         cfg[f[0]] = f[2].indexOf(n) < 0 ? 0 : n;
       });
     }
-    read(Lampa.Storage.get(key,{}));
-    if(legacy){
-      fields[0][3][2]="60 кадрів/с · на Tizen 4 до 30";
-      fields[1][3][2]="2K · на Tizen 4 до 1080p";
-      fields[1][3][3]="4K · на Tizen 4 до 1080p";
-    }
+    read(Lampa.Storage.get(key,{nn:1}));
     function label(f) { return f[3][f[2].indexOf(cfg[f[0]])]; }
     function enabled() { return cfg.fps || cfg.size || cfg.sharp; }
     function save() {
@@ -36376,7 +36374,7 @@
                    {title:"Вимкнути всі ефекти",reset:true});
         Lampa.Select.show({title:title,items:items,onBack:back,onSelect:function(item) {
           if (item.reset) { read({}); save(); return main(); }
-          if (item.info) { sync(); return main(); }
+          if (item.info) { if(blocked){blocked=null;stop();} sync(); return main(); }
           var f = item.field;
           Lampa.Select.show({title:f[1],items:f[2].map(function(n,i) {
             return {title:f[3][i],value:n,selected:cfg[f[0]]===n};
@@ -36452,7 +36450,7 @@
     }
     // A compositor filter can run without uploading cross-origin pixels to WebGL.
     function filterOnly(v) {
-      if (!cfg.sharp || !window.CSS || !window.CSS.supports("filter","url(#stels-edges)")) return;
+      if (/Tizen/i.test(ua) || !cfg.sharp || !window.CSS || !window.CSS.supports("filter","url(#stels-edges)")) return;
       var ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg");
       var f=document.createElementNS(ns,"filter"), kernel=document.createElementNS(ns,"feConvolveMatrix");
       if (!("kernelMatrix" in kernel)) return;
@@ -36592,44 +36590,47 @@
       }
       return {estimate:estimate,data:out};
     }
-    // Residual CNN trained on paired 2x luminance patches. 3x3 convolution,
-    // 12 ReLU channels and a 1x1 projection. No external runtime or downloads.
+    // Deblur and reconstruction: 3x3 -> 16 ReLU features -> 8 ReLU features
+    // -> residual luminance. Training includes blurred and compressed line art.
     function neuralSource(){
-      var weights=[[[0.428566, -0.582707, -0.356306, -0.00066, 0.11024, 0.007448, -0.440701, 0.184815], [-0.297086, 0.110154, 0.331525, -0.27391, -0.612876, 0.305836, -0.058564, 0.061455], [-0.213384, 0.770914, -0.093751, 0.280753, 0.756767, -0.14514, 0.198501, -0.068253], [-0.332906, 0.00773, 0.167819, 0.373738, 0.200027, -0.123215, 0.870867, -0.042157], [0.059575, -0.339526, -0.314545, -0.194881, -0.384987, -0.027239, -0.347133, 0.020146], [0.022607, -0.84781, 0.133949, -0.659146, -0.518808, -0.421004, -0.719166, -0.11861], [0.323809, 0.121315, -0.000591, -0.077033, 0.631705, 0.429628, -0.168103, 0.064246], [0.416983, -0.795557, 0.365744, 0.424061, -0.189182, 0.247994, 0.268828, -0.147224], [-0.324255, -0.2095, -0.250817, -0.809645, -0.244839, -0.084402, -0.342346, -0.063639], [-0.529625, -0.098976, -0.302358, -0.000869, -0.381523, 0.004883, 0.171309, -0.696789], [0.125767, 0.14647, -0.053667, 0.165108, -0.283359, -0.427796, 0.497331, 0.120456], [0.087668, 0.77718, 0.192981, 0.875697, -0.031757, 0.146964, 0.761657, 0.43262]], [0.110844, 0.151495, -0.173125, -0.0978, 0.091691, 0.200225, -0.164089, -0.065397, 0.104705, 0.082842, -0.086242, -0.170747]];
+      var weights=[[[0.920326, 0.099867, 0.678195, 0.74424, 0.268146, 0.124186, 0.38221, 1.447958], [-0.497174, 0.259511, 0.363735, 0.460031, 0.134518, 0.699696, 0.687385, -1.077687], [-0.517631, -0.133537, 0.227164, 0.43595, -0.272525, -0.204222, 0.400139, -0.703143], [-0.552783, -0.646026, -0.504735, 0.082521, -0.357807, -0.60242, -0.09937, -0.541794], [-0.193479, 0.228678, -0.649306, 0.213592, 0.257163, -0.50378, -0.268266, -0.494619], [-0.584657, -0.130337, -0.301722, 0.589416, -0.063141, 0.330549, 0.235105, 0.102948], [-0.813155, 0.303113, 0.675803, -0.774784, -0.07836, 0.192415, -0.278291, 0.02884], [0.70635, -0.209542, 0.01639, 0.450421, -0.181668, -0.380584, -0.564793, 0.307164], [-0.087269, -0.237058, -0.827733, -0.078851, -0.027718, -1.141428, -0.042097, -0.196167], [0.114497, 0.181501, -0.874496, 0.151039, -0.457452, -0.45305, -0.48164, 0.426885], [-0.82224, 0.617838, 0.296541, 0.036881, 0.019441, 0.691887, -0.561528, -0.441651], [0.191634, -0.107875, -0.597233, -0.143639, -0.160012, 0.111334, -0.044195, -0.487805], [0.231247, -0.20835, 0.967544, -0.243728, -0.155143, 0.006977, -0.257523, -0.124124], [-0.054356, -0.374595, 0.206884, -0.085798, 0.500363, -0.095855, 1.062275, -0.927235], [0.183496, -0.186783, -0.594149, -0.116899, 0.105938, 0.165613, 1.264574, 1.021854], [-0.83633, -0.257799, 0.258935, 0.057073, 0.371839, -0.101829, -0.022794, 0.016538]], [[0.218172, -0.16537, -0.69163, -0.535753, 0.055503, -0.713326, -0.134447, 0.401272, -0.231722, -0.591296, 0.276549, 0.376242, 0.1256, -1.884692, 0.566703, 0.553556], [-0.682535, -0.943524, -0.076242, 0.582257, 0.422079, 0.258291, 0.058968, -0.282943, -0.343467, 0.969375, 0.738269, -0.176411, 0.34803, 0.421842, -0.655961, 0.086375], [0.703343, 0.585526, 0.847296, -0.871663, 0.286376, -0.134691, -0.210478, -0.222399, 0.63676, -0.681513, -0.430231, -0.19327, 0.484507, -1.024753, -0.135046, -0.237372], [-0.717376, -0.184179, 0.021501, -0.292748, -0.172021, -0.36042, -0.542819, 0.545283, -0.479757, 0.390068, -1.085899, 0.218551, 0.13233, -0.543982, -0.052798, -0.206477], [-0.36349, 0.121114, -0.123048, 0.000816, 0.724427, -0.081347, 0.619037, -0.03584, 0.112736, -0.332977, 0.435244, -0.114319, 0.076226, 0.605831, -0.09155, 0.228925], [-0.738381, -0.531614, 0.271527, 0.121035, 0.546495, 0.412311, 0.202076, 0.315604, -0.387583, 0.749994, -0.152246, 0.479729, 0.142804, -0.493329, -0.047077, 0.474693], [0.034259, 0.66637, -0.08418, -0.346768, -0.715032, 0.398615, 0.187027, 0.054605, -1.527691, -0.606158, -0.654845, 0.056212, 0.644353, -0.620599, -0.111435, -0.028875], [-0.402559, 0.051958, -0.249112, -1.125955, -0.041984, -0.185267, -0.456327, 0.410815, -0.700782, 0.469043, -1.308884, 0.322154, 0.24549, -0.727034, -0.778892, 0.256672]], [-0.375418, -0.400743, 0.425581, -0.628242, 0.184351, 0.399333, -0.724505, -0.372607]];
       function num(x){return x.toFixed(6);}
       var lines=["float neural(vec3 center){float y=dot(center,L);"];
       var offsets=[[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1],[1,1]];
       for(var j=0;j<2;j++){
         var inputs=offsets.slice(j*4,j*4+4).map(function(o){
-          return "dot(at(uv+vec2("+o[0]+".0,"+o[1]+".0)*dx*.5),L)-y";
+          return "dot(texture2D(src,uv+vec2("+o[0]+".0,"+o[1]+".0)*pitch*.65).rgb,L)-y";
         });
         lines.push("vec4 x"+j+"=vec4("+inputs.join(",")+");");
       }
-      lines.push("float z=0.;");
-      weights[0].forEach(function(row,i){
-        lines.push("z+=("+num(weights[1][i])+")*max(0.,dot(x0,vec4("+row.slice(0,4).map(num).join(",")+"))+dot(x1,vec4("+row.slice(4).map(num).join(",")+")));");
-      });
-      lines.push("return clamp(z,-.12,.12);}");
+      function project(row,name){
+        var dots=[];
+        for(var i=0;i<row.length;i+=4)dots.push("dot("+name+(i/4)+",vec4("+row.slice(i,i+4).map(num).join(",")+"))");
+        return dots.join("+");
+      }
+      function layer(rows,src,dst){
+        for(var i=0;i<rows.length;i+=4){
+          var group=rows.slice(i,i+4).map(function(row){return project(row,src);});
+          lines.push("vec4 "+dst+(i/4)+"=max(vec4(0.),vec4("+group.join(",")+"));");
+        }
+      }
+      layer(weights[0],"x","a");layer(weights[1],"a","b");
+      lines.push("return clamp("+project(weights[2],"b")+",-.22,.22);}");
       return lines.join("\n");
     }
-
     function render(s,v) {
-      var fps=legacy?Math.min(30,cfg.fps):cfg.fps;
-      var target=legacy?Math.min(1080,cfg.size):cfg.size;
-      if(legacy && (v.videoWidth>1920 || v.videoHeight>1080))throw Error("Tizen 4 · джерело понад 1080p");
-      if(!cfg.sharp && !fps && legacy && (v.videoWidth>=target*16/9 || v.videoHeight>=target))
-        throw Error("Tizen 4 · межа обробки 1080p");
-      if (!cfg.fps && !cfg.sharp && (v.videoWidth>=cfg.size*16/9 || v.videoHeight>=cfg.size))
-        throw Error("відео вже має вибрану або вищу роздільність");
-      if(mobile && v.videoWidth*v.videoHeight>3840*2160)throw Error("розмір кадру перевищує можливості GPU");
-      var c=document.createElement("canvas"), gl=c.getContext("webgl",{alpha:false,depth:false,antialias:false,preserveDrawingBuffer:false});
-      if(!gl && legacy)gl=c.getContext("experimental-webgl",{alpha:false,depth:false,antialias:false});
+      var fps=cfg.fps,target=cfg.size;
+      if (!fps && !cfg.sharp && !cfg.nn && (v.videoWidth>=target*16/9 || v.videoHeight>=target))
+        throw Error("вибрана роздільність уже доступна");
+      var c=document.createElement("canvas"), gl=c.getContext("webgl",{alpha:true,depth:false,antialias:false,preserveDrawingBuffer:true});
+      if(!gl && legacy)gl=c.getContext("experimental-webgl",{alpha:true,depth:false,antialias:false,preserveDrawingBuffer:true});
       if (!gl) throw Error("WebGL недоступний");
       var raf=0,cb=0,dead=false,tex=[],program=gl.createProgram(),buf=gl.createBuffer();
       s.dispose=function(){
         dead=true;
         if(stage)stage.width=0;
-        if(probe)probe.width=0;
+        if(programs)programs.forEach(function(pr){gl.deleteProgram(pr);});
+        if(fb)gl.deleteFramebuffer(fb);
         cancelAnimationFrame(raf);
         if(cb && v.cancelVideoFrameCallback) v.cancelVideoFrameCallback(cb);
         if(c.parentNode)c.parentNode.removeChild(c);
@@ -36640,11 +36641,13 @@
       };
       c.addEventListener("webglcontextlost",function(){fail(s,"Оригінал · втрачено WebGL");});
       var w=v.videoWidth,h=v.videoHeight,scale=Math.max(1,Math.min(target*16/9/w,target/h));
-      var useNN=cfg.nn===1 && scale>1;
-      report("start",{input:[w,h],fps:fps,target:target,cnn:!!useNN,legacy:legacy,upload:mobile?"RGBA":"canvas",frameCallback:!!v.requestVideoFrameCallback});
+      var useNN=!!(cfg.nn && target);
+      var factor=useNN?Math.min(2,scale):1,tw=Math.round(w*factor),th=Math.round(h*factor);
+      var lowSource=scale>3?" · виберіть вище джерело, якщо доступне":"";
+      report("start",{input:[w,h],fps:fps,target:target,cnn:useNN,method:cfg.nn,reconstruction:[tw,th],legacy:legacy,upload:mobile?"RGBA":"canvas",frameCallback:!!v.requestVideoFrameCallback});
       c.width=Math.round(w*scale); c.height=Math.round(h*scale);
       var limit=gl.getParameter(gl.MAX_TEXTURE_SIZE),dims=gl.getParameter(gl.MAX_VIEWPORT_DIMS);
-      if(Math.max(w,h)>limit || c.width>dims[0] || c.height>dims[1] || gl.drawingBufferWidth!==c.width || gl.drawingBufferHeight!==c.height)
+      if(Math.max(tw,th)>limit || c.width>dims[0] || c.height>dims[1] || gl.drawingBufferWidth!==c.width || gl.drawingBufferHeight!==c.height)
         throw Error("розмір кадру перевищує можливості GPU");
       c.className="stels-picture-output"; c.setAttribute("aria-hidden","true");
       c.style.cssText="position:absolute;pointer-events:none;display:none;margin:0;max-width:none;max-height:none;";
@@ -36654,11 +36657,11 @@
         c.style.width=v.offsetWidth+"px"; c.style.height=v.offsetHeight+"px";
         ["objectFit","objectPosition","transform","transformOrigin","zIndex","visibility","opacity","filter","borderRadius"].forEach(function(k){c.style[k]=css[k];});
       }
-      function shader(type,src){
+      function shader(type,src,pr){
         var sh=gl.createShader(type);
         gl.shaderSource(sh,src);gl.compileShader(sh);
         if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh)||"помилка шейдера");
-        gl.attachShader(program,sh);gl.deleteShader(sh);
+        gl.attachShader(pr||program,sh);gl.deleteShader(sh);
       }
       shader(gl.VERTEX_SHADER,"attribute vec2 pos; varying vec2 uv; void main(){uv=pos*vec2(.5,-.5)+.5;gl_Position=vec4(pos,0.,1.);}");
       // Separable Catmull-Rom with bilinear middle taps and bounded overshoot.
@@ -36672,7 +36675,7 @@
           "if(blend<1.)return mix(texture2D(older,p-shift*phase).rgb,texture2D(latest,p+shift*(1.-phase)).rgb,blend);"
         ].join("\n"):"",
         "return texture2D(latest,p+shift*(1.-phase)).rgb;}",
-        useNN?neuralSource():"",
+
         "void main(){shift=vec2(0.);blend=1.;",
         cfg.fps?[
           "if(phase<1.){",
@@ -36688,7 +36691,15 @@
           "}"
         ].join("\n"):"",
         "vec3 color=at(uv);",
-        useNN?"color+=neural(color);":scale>1?[
+        useNN?[
+          // Edge-limited local contrast with a luminance-guided chroma correction.
+          "vec3 n=at(uv-vec2(0.,dx.y)),s=at(uv+vec2(0.,dx.y)),e=at(uv+vec2(dx.x,0.)),w=at(uv-vec2(dx.x,0.));",
+          "vec3 lo=min(min(w,e),min(n,s)),hi=max(max(w,e),max(n,s));",
+          "vec3 grad=color-(n+s+e+w)*.25;float strength=dot(hi-lo,L);",
+          "float edge=smoothstep(.022,.20,strength);",
+          "vec3 safe=clamp(color+grad*edge*"+(cfg.nn===2?"1.35":"0.44")+",min(color,lo)-.012,max(color,hi)+.012);",
+          cfg.nn===2?"vec3 weights=abs(n-s)+abs(w-e);float planar=1.-smoothstep(.012,.080,dot(weights,L));color=mix(safe,(n+s+w+e+4.*color)/8.,planar*.68);":"color=safe;"
+        ].join("\n"):scale>1?[
           "vec2 q=uv/dx-.5,f=fract(q),base=(floor(q)+.5)*dx;",
           "vec2 a=-.5*f*(1.-f)*(1.-f),d=-.5*f*f*(1.-f),b=1.-a-d;",
           "vec2 mid=base+dx*((.5+f*(2.-1.5*f))*f/b),lo=base-dx,hi=base+2.*dx;",
@@ -36712,27 +36723,22 @@
       gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
       function uni(n){return gl.getUniformLocation(program,n);}
       var phase=uni("phase"),latest=uni("latest"),older=uni("older");
-      gl.uniform2f(uni("dx"),1/w,1/h);gl.uniform1f(uni("gain"),cfg.sharp*.38);
+      gl.uniform2f(uni("dx"),1/tw,1/th);gl.uniform1f(uni("gain"),cfg.sharp*.38);
       for(var i=0;i<(cfg.fps?3:1);i++){
         tex.push(gl.createTexture());gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,tex[i]);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,i===2?1:w,i===2?1:h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,i===2?1:tw,i===2?1:th,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
       }
       var idx=0,lastMedia=null,stamp=0,span=0,due=0,lastAlign=0,lastDraw=0,count=0,start=0,rate=0,slow=0;
       var nativeFrames=typeof v.requestVideoFrameCallback==="function",lastCount=-1,dirty=false;
-      // Never upload the hardware decoder's video surface directly. A single
-      // snapshot feeds both the validator and GL, including on older WebViews.
       var stage=document.createElement("canvas");stage.width=w;stage.height=h;
       var rgb=stage.getContext("2d",{willReadFrequently:mobile});
-      var W=legacy?96:mobile?144:192,H=Math.max(16,Math.min(192,Math.round(W*h/w/4)*4));
-      var probe=document.createElement("canvas");probe.width=W;probe.height=H;
-      var ctx=probe.getContext("2d",{willReadFrequently:true});
-      if(!ctx||!rgb)throw Error("Canvas 2D недоступний");
+      var W=mobile?144:192,H=Math.max(16,Math.min(192,Math.round(W*h/w/4)*4));
       var flow=cfg.fps?motionGrid(W,H):null,gray=new Uint8Array(W*H),prior=new Uint8Array(W*H);
-      var blackRun=0,smoothDuration=0,missed=0;
+      var smoothDuration=0,missed=0;
       var ready=false,bad=0,rejected=0,cuts=0,pairs=0,generated=0,firstFrame=true;
       if(flow){
         gl.activeTexture(gl.TEXTURE0+2);
@@ -36743,36 +36749,109 @@
         gl.activeTexture(gl.TEXTURE0+2);
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,W/4,H/4,0,gl.RGBA,gl.UNSIGNED_BYTE,flow.data);
       }
-      function capture(now,media){
-        if(v.readyState<2 || v.seeking)return;
-        var began=performance.now();
-        rgb.drawImage(v,0,0,w,h);
-        ctx.drawImage(stage,0,0,W,H);
-        var pixels=ctx.getImageData(0,0,W,H).data;
-        var delta=(media-lastMedia)*1000/(v.playbackRate||1);
-        var sum=0,green=0,validPixels=0,black=0;
-        for(var j=0,p=0;j<pixels.length;j+=4,p++){
-          var r=pixels[j],g=pixels[j+1],b=pixels[j+2];
-          if(pixels[j+3]>240)validPixels++;
+      // Render the CNN only once per decoded frame, before interpolation.
+      // The validation pass samples the actual uploaded texture, including the
+      // alternate video path on TVs where Canvas2D sees only a transparent layer.
+      var fb=gl.createFramebuffer(), programs=[],direct=false,retryAt=0,lastCheck=0;
+      function allocate(unit,width,height){
+        var id=gl.createTexture();tex[unit]=id;gl.activeTexture(gl.TEXTURE0+unit);
+        gl.bindTexture(gl.TEXTURE_2D,id);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+      }
+      allocate(3,w,h);allocate(4,W,H);
+      var sampleData=new Uint8Array(W*H*4);
+      function makePass(nn){
+        var pr=gl.createProgram();programs.push(pr);
+        gl.bindAttribLocation(pr,loc,"pos");
+        shader(gl.VERTEX_SHADER,"attribute vec2 pos; varying vec2 uv;void main(){uv=pos*.5+.5;gl_Position=vec4(pos,0.,1.);}",pr);
+        shader(gl.FRAGMENT_SHADER,[
+          "#ifdef GL_FRAGMENT_PRECISION_HIGH","precision highp float;","#else","precision mediump float;","#endif",
+          "varying vec2 uv;uniform sampler2D src;uniform vec2 pitch;const vec3 L=vec3(.299,.587,.114);",
+          nn?neuralSource():"",
+          "void main(){vec4 px=texture2D(src,uv);",
+          nn?"vec3 col=px.rgb;float z=neural(col);col+=z*smoothstep(.002,.018,abs(z));gl_FragColor=vec4(col,1.);":"gl_FragColor=px;",
+          "}"
+        ].join("\n"),pr);
+        gl.linkProgram(pr);
+        if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw Error("WebGL · програма реконструкції");
+        gl.useProgram(pr);
+        gl.uniform1i(gl.getUniformLocation(pr,"src"),3);
+        gl.uniform2f(gl.getUniformLocation(pr,"pitch"),1/w,1/h);
+        return pr;
+      }
+      var copy=makePass(false),restore=useNN?makePass(true):copy;
+      gl.useProgram(program);
+      function targetBuffer(unit,width,height,pr){
+        gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex[unit],0);
+        if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error("WebGL · буфер недоступний");
+        gl.viewport(0,0,width,height);gl.useProgram(pr);
+        gl.drawArrays(gl.TRIANGLES,0,3);
+      }
+      function screen(){
+        gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+        gl.viewport(0,0,c.width,c.height);gl.useProgram(program);
+      }
+      function inspect(pr){
+        targetBuffer(4,W,H,pr);
+        gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,sampleData);
+        screen();
+        if(gl.getError()!==gl.NO_ERROR)throw Error("WebGL · не вдалося перевірити кадр");
+        var green=0,opaque=0,black=0,sum=0,total=W*H;
+        for(var j=0,p=0;j<sampleData.length;j+=4,p++){
+          var r=sampleData[j],g=sampleData[j+1],b=sampleData[j+2];
+          if(sampleData[j+3]>235)opaque++;
           if(g>80 && r<22 && b<22)green++;
-          if(r+g+b<12)black++;
-          gray[p]=(77*r+150*g+29*b)>>8;
-          sum+=Math.abs(prior[p]-gray[p]);
+          if(r+g+b<14)black++;
+          if(pr===copy){gray[p]=(77*r+150*g+29*b)>>8;sum+=Math.abs(prior[p]-gray[p]);}
         }
-        var total=W*H;
-        if(validPixels<total*.95 || (green>total*.35 && green+black>total*.94)){
-          bad++;rejected++;span=0;dirty=false;ready=false;
-          if(bad===1)report("reject",{green:green,opaque:validPixels,total:total});
-          if(bad>=3)throw Error("повторні пошкоджені кадри");
-          return;
+        var issue=opaque<total*.92 && black>=total*.995?"transparent":green>total*.35&&green+black>total*.94?"green":black>=total*.995?"black":"";
+        return {issue:issue,sum:sum,black:black,opaque:opaque,green:green};
+      }
+      function upload(useVideo){
+        gl.activeTexture(gl.TEXTURE0+3);
+        if(useVideo || !rgb){
+          gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,v);
+        }else{
+          rgb.clearRect(0,0,w,h);
+          rgb.drawImage(v,0,0,w,h);
+          if(mobile){
+            var raw=rgb.getImageData(0,0,w,h).data;
+            gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(raw.buffer,raw.byteOffset,raw.byteLength));
+          }else gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,stage);
         }
-        // A hardware overlay can return opaque black pixels to the TV browser.
-        if(legacy && black===total){
-          blackRun++;span=0;dirty=false;ready=false;c.style.display="none";
-          if(blackRun>90)throw Error("Tizen · відеошар недоступний");
-          return;
+        return inspect(copy);
+      }
+      function hideInvalid(now,result){
+        if(!bad || bad===3)report("unavailable",result);
+        if(result.issue==="capture")throw Error("немає доступу до відеошару");
+        bad++;rejected++;span=0;ready=false;dirty=false;lastMedia=null;
+        c.style.display="none";
+        status="Оригінал · "+(result.issue==="black"?"темний кадр":result.issue==="green"?"зелений кадр від декодера":"немає доступу до відеошару");
+        if(bad>=3){retryAt=now+1000;status+=" · повторна перевірка";}
+      }
+      function capture(now,media){
+        if(v.readyState<2 || v.seeking || now<retryAt)return;
+        var began=performance.now(),result;
+        try {result=upload(direct);}catch(err){
+          if(err.name==="SecurityError")throw err;
+          result={issue:"capture"};
         }
-        blackRun=0;bad=0;
+        if(result.issue && (legacy || bad>=1 || result.issue==="capture")){
+          var other=upload(!direct);
+          if(!other.issue){
+            direct=!direct;result=other;ready=false;
+            report("capture-switch",{path:direct?"video-texture":"canvas"});
+          }
+        }
+        if(result.issue){hideInvalid(now,result);return;}
+        if(bad){report("recovered",{after:bad});firstFrame=true;start=0;count=0;}
+        bad=0;retryAt=0;
+        var total=W*H,sum=result.sum,delta=(media-lastMedia)*1000/(v.playbackRate||1);
         if(!nativeFrames && ready && !sum && !v.paused && delta<150)return;
         if(!nativeFrames && delta>12 && delta<90){
           smoothDuration=smoothDuration?smoothDuration*.78+delta*.22:delta;
@@ -36788,12 +36867,9 @@
         var swap=prior;prior=gray;gray=swap;
         ready=true;lastMedia=media;stamp=now;dirty=true;
         if(cfg.fps)idx=1-idx;
-        gl.activeTexture(gl.TEXTURE0+idx);
-        if(mobile){
-          var rgba=rgb.getImageData(0,0,w,h).data;
-          gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(rgba.buffer,rgba.byteOffset,rgba.byteLength));
-        }else gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,stage);
-        if(gl.getError()!==gl.NO_ERROR)throw Error("помилка запису текстури");
+        targetBuffer(idx,tw,th,restore);
+        screen();
+        if(gl.getError()!==gl.NO_ERROR)throw Error("помилка реконструкції");
         gl.uniform1i(latest,idx);gl.uniform1i(older,1-idx);
         var cost=performance.now()-began;
         missed=cost>55?missed+1:Math.max(0,missed-1);
@@ -36803,7 +36879,12 @@
         if(!ready)return;
         if(!lastAlign || now-lastAlign>250){align();lastAlign=now;}
         var t=span && !v.paused?Math.min(1,Math.max(0,(now-stamp)/span)):1;
-        gl.uniform1f(phase,t);gl.drawArrays(gl.TRIANGLES,0,3);
+        gl.uniform1f(phase,t);
+        if(firstFrame || now-lastCheck>750){
+          var check=inspect(program);lastCheck=now;
+          if(check.issue){hideInvalid(now,check);return;}
+        }
+        gl.drawArrays(gl.TRIANGLES,0,3);
         if(t>0 && t<1)generated++;
         if(gl.getError()!==gl.NO_ERROR)throw Error("GPU не обробив кадр");
         if(firstFrame){report("first-frame",{width:c.width,height:c.height});firstFrame=false;}
@@ -36815,7 +36896,7 @@
         if(now-start>=1500){
           rate=Math.round(count*1000/(now-start));
           report("stats",{renderFPS:rate,motionPairs:pairs,intermediate:generated,skippedPairs:cuts,rejected:rejected});
-          if(fps===60 && rate<42 && pairs>10){
+          if(!/Tizen/i.test(ua) && fps===60 && rate<42 && pairs>10){
             fps=30;due=0;report("adapt",{fps:30,reason:"render-rate"});
           }
           slow=rate<14 && !v.paused && v.readyState>=3?slow+1:0;
@@ -36823,7 +36904,7 @@
           count=0;start=now;
         }
         lastDraw=now;
-        status=(legacy?"Tizen 4 · ":"")+(useNN?"CNN · ":"")+(fps?"Рух "+fps+" · ":"")+w+"×"+h+" → "+c.width+"×"+c.height+(v.paused?" · пауза":rate?" · "+rate+" кадрів/с":" · WebGL");
+        status=(legacy?"Tizen 4 · ":"")+(useNN?"CNN · ":"")+(fps?"Рух "+fps+" · ":"")+w+"×"+h+" → "+c.width+"×"+c.height+(v.paused?" · пауза":rate?" · "+rate+" кадрів/с":" · WebGL")+lowSource;
       }
       function error(err){fail(s,"Оригінал · "+(err.name==="SecurityError"?"немає доступу до кадрів (CORS)":err.message));}
       function valid(){
@@ -36843,6 +36924,9 @@
       function tick(now){
         if(!valid())return;
         try {
+          if(bad && now>=retryAt && now-stamp>200 && v.readyState>=2){
+            stamp=now;capture(now,v.currentTime);if(ready)draw(now);
+          }
           if(!nativeFrames && !v.paused && v.readyState>=2){
             var n=typeof v.getVideoPlaybackQuality==="function"?v.getVideoPlaybackQuality().totalVideoFrames:v.webkitDecodedFrameCount;
             if(n>0?n!==lastCount:now-stamp>=22 && v.currentTime!==lastMedia){lastCount=n;capture(now,v.currentTime);}
@@ -36856,7 +36940,7 @@
           }
           wasPaused=v.paused;
           if(now-lastAlign>300){align();lastAlign=now;}
-          if(!v.paused && now-stamp>500 && v.readyState>=2){if(!bad)capture(now,v.currentTime);span=0;draw(now);}
+          if(!v.paused && now-stamp>500 && v.readyState>=2){capture(now,v.currentTime);span=0;draw(now);}
           raf=requestAnimationFrame(tick);
         } catch(err){error(err);}
       }
