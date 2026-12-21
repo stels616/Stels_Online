@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.227",
+  var STELS_ONLINE_VERSION = "1.1.222",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -1989,9 +1989,6 @@
       if(original.__stelsVhAacHook)return true;
       var wrapper=function(url){
         stelsVhRestoreHint(this);
-        try{
-          uaHlsSession(this,url,H.Events||{});
-        }catch(err){stelsLog("ashdi-hook-error",{name:err.name});}
         var state=stelsVideoHubSession;
         if(stelsVhMatches(state,url)) {
           try {stelsVhAttachHls(this,state,H.Events||{},H.version);} catch(e){stelsVhRestoreHint(this);stelsLog("videohub-aac-hook-error",{message:String(e&&e.name||"error")});}
@@ -2049,7 +2046,7 @@
       window.__stelsVideoHubAudioDiag = true;
       stelsVhInstallHlsHook();
       // Lampa may lazy-load Hls.js. Capture the script load before the player's callback.
-      document.addEventListener("load",function(e){if((stelsVideoHubSession||uaPlayback) && e.target && e.target.tagName==="SCRIPT") stelsVhInstallHlsHook();},true);
+      document.addEventListener("load",function(e){if(stelsVideoHubSession && e.target && e.target.tagName==="SCRIPT") stelsVhInstallHlsHook();},true);
       ["loadedmetadata","playing","waiting","stalled","ratechange","seeking","seeked","error","pause"].forEach(function(ev) {
         document.addEventListener(ev,function(e){
           var v=e.target;
@@ -2274,7 +2271,6 @@
     } catch (e) {}
   }
   function stelsClearPluginCache() {
-    statusCache=[];uaMasters=Object.create(null);uaAshdiSets=[];
     try {
       var e = [];
       function t(t, i) {
@@ -2511,7 +2507,7 @@
       storage: stelsStorageSnapshot()
     };
     return (
-      "Stels_Online debug log\n\nPicture diagnostics 1.1.227:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
+      "Stels_Online debug log\n\nPicture diagnostics 1.1.222:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
       stelsSafeJson(
         (function () {
           try {
@@ -3980,7 +3976,7 @@
           e.saveChoice(b));
       }),
       (this.destroy = function () {
-        (typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck());
+        stelsStopSafePrecheck();
         try {
           (stelsShowFloatingSourceButton(!1),
             stelsFloatingSourceButton && stelsFloatingSourceButton.remove(),
@@ -4284,7 +4280,7 @@
           e.saveChoice(p));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   function rezka2(e, t) {
@@ -4960,7 +4956,7 @@
           setTimeout(e.closeFilter, 10));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   function zerx(e, t) {
@@ -11499,7 +11495,7 @@
         ((b[i.stype] = a.index), e.reset(), S(), A(w()), e.saveChoice(b));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   function collaps(e, t, i) {
@@ -11929,7 +11925,7 @@
         ((L[i.stype] = a.index), e.reset(), U(), E(q()), e.saveChoice(L));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), a.clear(), (n = null));
+        (stelsStopSafePrecheck(), a.clear(), (n = null));
       }));
   }
   function cdnmovies(e, t) {
@@ -12344,7 +12340,7 @@
           e.saveChoice(_));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   var stelsUakLibInstance = null;
@@ -15806,329 +15802,14 @@
       (this.destroy = function () {
         ((o = !0), clearTimeout(d));
         try {
-          (typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck());
+          stelsStopSafePrecheck();
         } catch (e) {}
         s = [];
       }));
   }
   // A single movie stream serves the player and any simultaneous status checks.
   // The embedded API continues to own the completed-response cache.
-  // Cache parsed playlists only in memory. Never treat Auto as a URL list.
-  var uaMasters=Object.create(null), uaPlayback=null;
-  function uaParseMaster(body,url){
-    var result={max:0,map:false},levels={},external=false,inf=null;
-    if(!/^\s*#EXTM3U/i.test(String(body||"")))return result;
-    String(body).split(/\r?\n/).forEach(function(line){
-      line=line.trim();
-      if(/^#EXT-X-MEDIA:.*\bTYPE=AUDIO/i.test(line)){
-        if(/\bURI=/i.test(line))external=true;
-        var name=line.match(/(?:^|,)\s*NAME="([^"]+)"/i);
-        if(name){
-          var audio=result.audio||(result.audio=[]);
-          if(name[1].length<=120&&!/[<>]/.test(name[1])&&audio.indexOf(name[1])<0)audio.push(name[1]);
-        }
-      }
-      if(/^#EXT-X-STREAM-INF:/i.test(line)){inf=line;return;}
-      if(!line||line[0]==="#"||!inf)return;
-      var m=inf.match(/\bRESOLUTION\s*=\s*(\d+)x(\d+)/i),tag=inf.match(/\bNAME="?(\d{3,4})p\b/i);
-      inf=null;
-      var w=m?+m[1]:0,h=m?+m[2]:tag?+tag[1]:0;
-      if(h<144||h>4320)return;
-      var q=stelsVeoVeoResolutionTier(w,h);
-      if(w>=848&&w<900&&w/h>=1.75&&w/h<=3&&h<480)q=480;
-      if(w>=630&&w<=650&&w/h>=1.75&&w/h<=3&&h<360)q=360;
-      var label=q+"p";
-      if(!result.sizes)result.sizes=[];
-      result.sizes.push([w,h,q]);
-      result.max=Math.max(result.max,q);
-      try{
-        var href=new URL(line,url).href;
-        if(/^https?:\/\//i.test(href)&&!levels[label])levels[label]=href;
-      }catch(ignore){}
-    });
-    // Separate audio renditions require the whole master.
-    if(!external&&Object.keys(levels).length)result.map=levels;
-    return result;
-  }
-  function uaProbe(url,headers,cb){
-    if(!/^https?:\/\//i.test(url)||!/[.]m3u8(?:[?#]|$)/i.test(url))return cb({max:0,map:false});
-    var key=url+"|"+JSON.stringify(headers||{}), cached=uaMasters[key],now=Date.now();
-    if(cached&&cached.wait){cached.wait.push(cb);return;}
-    if(cached&&cached.until>now)return cb(cached.value);
-    Object.keys(uaMasters).forEach(function(k){if(!uaMasters[k].wait&&uaMasters[k].until<=now)delete uaMasters[k];});
-    var state=uaMasters[key]={wait:[cb]},req;
-    var timer=setTimeout(function(){end("");try{req.clear();}catch(ignore){}},4800);
-    function end(body){
-      if(!state.wait)return;
-      clearTimeout(timer);
-      var calls=state.wait;state.wait=null;
-      var parsed=state.value=uaParseMaster(body,url);
-      state.until=Date.now()+(parsed.max?120000:12000);
-      stelsLog("uafilms-manifest",{height:parsed.max,sizes:parsed.sizes,levels:Object.keys(parsed.map||{})});
-      calls.forEach(function(fn){try{fn(parsed);}catch(err){stelsLog("uafilms-probe-error",{name:err.name});}});
-    }
-    try{
-      req=new Lampa.Reguest();req.timeout(4500);
-      req.native(url,end,function(){end("");},false,{dataType:"text",headers:headers||{}});
-    }catch(err){end("");}
-  }
-  function uaProbeRows(api,row,cb){
-    var list=(row.sources&&row.sources.length?row.sources:row.items||[]).slice(0,3);
-    function next(){
-      if(!list.length)return;
-      var item=list.shift()||{},url=item.url||item.file||item.src||"",p=row.provider||{};
-      try{
-        if(api.resolveUrl)url=api.resolveUrl(url);
-        if(api.addCors)url=api.addCors(url,p.id||p.name||row.name||p);
-        uaProbe(url,item.headers,function(info){if(info.max)cb(stelsQualityLabel(info.max));else next();});
-      }catch(ignore){next();}
-    }
-    next();
-  }
-  function uaPreparePlayback(item){
-    var urls=[item.file].concat(Object.keys(item.qualitys||{}).map(function(k){return item.qualitys[k];}));
-    uaPlayback={urls:urls,labels:Object.keys(item.qualitys||{}),until:Date.now()+21600000};
-    try{stelsVhInstallHlsHook();}catch(ignore){}
-  }
-  function uaAacEnabled(){
-    try{var value=Lampa.Storage.get("stels_online_ashdi_aac_lc",true);return value===true||value===1||value==="true"||value==="1";}
-    catch(ignore){return true;}
-  }
-  function uaHlsSession(h,url,events){
-    if(h.__stelsAshdi)h.__stelsAshdi.close();
-    if(!uaPlayback||Date.now()>uaPlayback.until||uaPlayback.urls.indexOf(url)<0||!h.config||!h.on||!h.off)return;
-    var session=uaPlayback,handlers=[],saved={},hint=uaAacEnabled(),media=null,waiting=0,lastNudge=-15000;
-    var binding=h.__stelsAshdi={close:close},retryAt=0,attempts=0;
-    function active(){return h.__stelsAshdi===binding&&uaPlayback===session;}
-    function on(key,fn){if(key){handlers.push([key,fn]);h.on(key,fn);}}
-    function tune(key,value){
-      saved[key]={had:Object.prototype.hasOwnProperty.call(h.config,key),value:h.config[key]};
-      h.config[key]=value;
-    }
-    function restore(key){
-      var old=saved[key];if(!old)return;
-      if(old.had)h.config[key]=old.value;else delete h.config[key];
-      delete saved[key];
-    }
-    // HTML media time may advance with audio while the last video frame stays on screen.
-    var frameTimer=0,frameId=null,presented=0,lastFrames=null,lastTime=0,stuck=0,repairs=0,lastRepair=-30000,goodTime=0;
-    function frames(){
-      if(frameId!==null)return presented;
-      try{
-        if(media.getVideoPlaybackQuality){
-          var q=media.getVideoPlaybackQuality();
-          return q.totalVideoFrames-(q.droppedVideoFrames||0);
-        }
-        return media.webkitDecodedFrameCount;
-      }catch(ignore){return null;}
-    }
-    function startWatch(){
-      if(!media)return;
-      var target=media;
-      if(target.requestVideoFrameCallback&&target.cancelVideoFrameCallback){
-        function frame(){
-          if(!active()||media!==target)return;
-          presented++;
-          frameId=target.requestVideoFrameCallback(frame);
-        }
-        frameId=target.requestVideoFrameCallback(frame);
-      }
-      if(frameId===null&&!target.getVideoPlaybackQuality&&typeof target.webkitDecodedFrameCount!=="number")return;
-      function sample(){
-        if(!active()||media!==target)return;
-        frameTimer=setTimeout(sample,550);
-        var count=frames(),time=target.currentTime;
-        if(target.paused||target.ended||target.seeking||!target.videoWidth||!target.playbackRate||
-           (typeof document!=="undefined"&&document.hidden)||!count||lastFrames===null||
-           count!==lastFrames||time<lastTime||time-lastTime>4){
-          stuck=0;
-        }else{
-          stuck++;
-        }
-        if(!stuck)goodTime=time;
-        lastFrames=count;lastTime=time;
-        if(stuck<3||Date.now()-lastRepair<4800||(repairs>=3&&Date.now()-lastRepair<60000))return;
-        var ahead=0;
-        try{
-          var ranges=target.buffered;
-          for(var i=0;i<ranges.length;i++)if(ranges.start(i)<=time&&ranges.end(i)>time)ahead=ranges.end(i)-time;
-        }catch(ignore){}
-        if(ahead<0.6){
-          if(crossGap(target,time))return;
-          if(h.autoLevelEnabled&&h.currentLevel>0)h.nextAutoLevel=h.currentLevel-1;
-          if(stuck===3)stelsLog("ashdi-buffer-low",{time:time,ahead:ahead,level:h.currentLevel});
-          return;
-        }
-        if(target.readyState<2)return;
-        if(Date.now()-lastRepair>60000)repairs=0;
-        var reset=repairs>0&&Date.now()-lastRepair<16000&&h.recoverMediaError;
-        lastRepair=Date.now();repairs++;
-        stelsLog("ashdi-frame-stall",{time:time,frames:count,ahead:ahead,level:h.currentLevel,action:reset?"recover":"seek"});
-        try{
-          if(reset){h.recoverMediaError();if(h.startLoad)h.startLoad(time);}
-          else {
-            var restart=time-goodTime>0.4&&time-goodTime<2.5&&target.playbackRate===1?goodTime:time;
-            target.currentTime=restart;
-            stelsLog("ashdi-resync",{at:time,resume:restart});
-          }
-        }catch(ignore){}
-      }
-      frameTimer=setTimeout(sample,1200);
-    }
-    function stopWatch(){
-      clearTimeout(frameTimer);
-      if(media&&frameId!==null)try{media.cancelVideoFrameCallback(frameId);}catch(ignore){}
-      frameId=null;presented=0;lastFrames=null;stuck=0;
-    }
-    function detach(){
-      stopWatch();
-      clearTimeout(refillTimer);refillTimer=0;
-      clearTimeout(waiting);
-      if(media&&media.removeEventListener){
-        ["waiting","stalled","playing","pause","seeking","ended","resize"].forEach(function(evt){media.removeEventListener(evt,observe);});
-      }
-      media=null;
-    }
-    function close(){
-      detach();
-      handlers.forEach(function(pair){h.off(pair[0],pair[1]);});
-      Object.keys(saved).forEach(restore);
-      delete h.__stelsAshdi;
-    }
-    function attach(){
-      if(!h.media||h.media===media||!h.media.addEventListener)return;
-      detach();media=h.media;startWatch();
-      ["waiting","stalled","playing","pause","seeking","ended","resize"].forEach(function(evt){media.addEventListener(evt,observe);});
-    }
-    var lastGap=-15000,refillTimer=0;
-    function crossGap(target,time){
-      if(!active()||target!==media||target.paused||target.ended||target.seeking||Date.now()-lastGap<10000)return false;
-      try{
-        var ranges=target.buffered;
-        for(var j=0;j<ranges.length;j++){
-          var start=ranges.start(j),end=ranges.end(j);
-          if(start<=time&&end>time+0.15)return false;
-          if(start<=time)continue;
-          var gap=start-time;
-          if(gap>6||end-start<0.25)return false;
-          if(refillTimer)return true;
-          if(gap>0.35){
-            // Rebuild MSE at the same timestamp instead of jumping past a missing fragment.
-            lastGap=Date.now();
-            stelsLog("ashdi-gap-refill",{time:time,gap:gap});
-            refillTimer=setTimeout(function(){
-              refillTimer=0;
-              if(!active()||target!==media||target.paused||target.ended||target.seeking||Math.abs(target.currentTime-time)>0.1)return;
-              try{
-                var buf=target.buffered;
-                for(var k=0;k<buf.length;k++)if(buf.start(k)<=time&&buf.end(k)>time+0.15)return;
-                if(h.recoverMediaError){
-                  lastRepair=Date.now();
-                  stelsLog("ashdi-gap-rebuild",{time:time});
-                  h.recoverMediaError();
-                  if(active()&&h.startLoad)h.startLoad(time);
-                }
-              }catch(ignore){}
-            },2400);
-            if(h.startLoad)h.startLoad(time);
-            return true;
-          }
-          lastGap=Date.now();
-          target.currentTime=start+0.04;
-          stelsLog("ashdi-gap-recovery",{from:time,to:start+0.04,gap:gap});
-          return true;
-        }
-      }catch(ignore){}
-      return false;
-    }
-    function observe(ev){
-      if(ev.type==="playing"||ev.type==="resize"){
-        stelsLog("ashdi-playing",{quality:requested,width:media.videoWidth,height:media.videoHeight,time:media.currentTime});
-        if(ev.type==="resize")return;
-      }
-      if(/^(playing|pause|seeking|ended)$/.test(ev.type)){clearTimeout(refillTimer);refillTimer=0;stuck=0;lastFrames=null;}
-      clearTimeout(waiting);
-      if(!active()||!media||media.paused||media.seeking||media.ended||!/^waiting|^stalled/.test(ev.type))return;
-      var at=media.currentTime;
-      waiting=setTimeout(function(){
-        if(!active()||!media||media.paused||media.seeking||media.ended||Math.abs(media.currentTime-at)>0.08)return;
-        var ahead=0,gap=null;
-        try{
-          var ranges=media.buffered;
-          for(var j=0;j<ranges.length;j++){
-            if(ranges.start(j)>at){gap=ranges.start(j)-at;break;}
-            if(ranges.end(j)>at)ahead=ranges.end(j)-at;
-          }
-          stelsLog("ashdi-wait",{time:at,buffer:ahead,gap:gap,ready:media.readyState,level:h.currentLevel});
-          if(crossGap(media,at))return;
-          if(ahead>1 && Date.now()-lastNudge>=15000 && media.readyState<3){
-            lastNudge=Date.now();
-            media.currentTime=at+0.04;
-          }else if(ahead<0.15&&h.autoLevelEnabled&&h.currentLevel>0){
-            h.nextAutoLevel=h.currentLevel-1;
-          }
-        }catch(ignore){}
-      },950);
-    }
-    if("stretchShortVideoTrack" in h.config)tune("stretchShortVideoTrack",true);
-    if(hint)tune("defaultAudioCodec","mp4a.40.2");
-    var index=session.urls.indexOf(url),requested=index>0?session.labels[index-1]:"auto";
-    stelsLog("ashdi-stream-selected",{quality:requested,mode:index>0?"variant":"adaptive"});
-    if(index===0&&"startLevel" in h.config)tune("startLevel",0);
-    // Bound the amount of old video held by MSE on long VOD sessions.
-    if("maxBufferLength" in h.config)tune("maxBufferLength",35);
-    if("maxMaxBufferLength" in h.config)tune("maxMaxBufferLength",70);
-    if("backBufferLength" in h.config)tune("backBufferLength",30);
-    if(h.config.fragLoadingMaxRetry<5)tune("fragLoadingMaxRetry",5);
-    function manifest(ev,data){
-      if(!active())return;
-      attach();
-      var codecs=stelsVhAudioCodecs(data||{});
-      if(codecs.some(function(c){return !/^mp4a\.40\.2$/i.test(c);}))restore("defaultAudioCodec");
-      if(ev===events.MANIFEST_PARSED)stelsLog("ashdi-hls",{levels:(data.levels||[]).map(function(l){return [l.width,l.height];}),audio:codecs,hint:h.config.defaultAudioCodec||"auto"});
-    }
-    on(events.MANIFEST_LOADED,manifest);on(events.MANIFEST_PARSED,manifest);
-    on(events.MEDIA_ATTACHED,attach);on(events.MEDIA_DETACHING,detach);on(events.DESTROYING,close);attach();
-    var lastFragment=null,fragmentLogs=0;
-    on(events.FRAG_BUFFERED,function(ev,data){
-      if(!active()||!media||!data||!data.frag||data.frag.type==="audio")return;
-      var f=data.frag,ranges=media.buffered,t=media.currentTime;
-      if(!ranges||fragmentLogs>=12)return;
-      var gap=0;
-      for(var j=1;j<ranges.length;j++){
-        if(ranges.start(j)>t&&ranges.start(j)<t+45)gap=Math.max(gap,ranges.start(j)-ranges.end(j-1));
-      }
-      if(gap>0.25||fragmentLogs<2){
-        fragmentLogs++;
-        stelsLog("ashdi-fragment",{sn:f.sn,cc:f.cc,duration:f.duration,start:f.start,startPTS:f.startPTS,endPTS:f.endPTS,
-          previousEnd:lastFragment,time:t,gap:gap,frames:frames()});
-      }
-      lastFragment=f.endPTS;
-    });
-    on(events.BUFFER_CODECS,function(ev,data){
-      var audio=data&&(data.audio||(data.tracks&&data.tracks.audio));
-      if(active()&&audio)stelsLog("ashdi-buffer",{codec:audio.codec,levelCodec:audio.levelCodec,container:audio.container});
-    });
-    on(events.ERROR,function(ev,data){
-      if(!active()||!data)return;
-      if(data.fatal||/stall|buffer|audio|frag/i.test(data.details||""))
-        stelsLog("ashdi-playback-error",{type:data.type,detail:data.details,fatal:!!data.fatal,level:h.currentLevel});
-      if(!data.fatal||attempts>=2||Date.now()<retryAt)return;
-      attempts++;retryAt=Date.now()+12000;
-      if(data.type==="mediaError"&&h.recoverMediaError)h.recoverMediaError();
-      else if(data.type==="networkError"&&h.startLoad&&h.media)h.startLoad(h.media.currentTime||0);
-    });
-
-  }
-  var stelsUaMovieJobs = Object.create(null),uaAshdiSets=[];
-  function rememberAshdi(key,row){
-    if(!stelsUaMatches(row,"ashdi"))return;
-    var sources=row.sources||row.items||[];
-    if(sources.length<2&&!(sources[0]&&sources[0].audioTracks&&sources[0].audioTracks.length>1))return;
-    uaAshdiSets=uaAshdiSets.filter(function(rec){return rec.key!==key;});
-    uaAshdiSets.push({key:key,row:row});
-    if(uaAshdiSets.length>12)uaAshdiSets.shift();
-  }
+  var stelsUaMovieJobs = Object.create(null);
   function stelsUaMovieStream(api,id,onItem,onDone,onError) {
     var key=String(api.host ? api.host() : "")+"|"+String(id);
     var job=stelsUaMovieJobs[key], listener={item:onItem,done:onDone,error:onError};
@@ -16145,12 +15826,6 @@
       job.rows.slice().forEach(function(row){notify(listener,"item",row);});
       return leave;
     }
-    try{
-      var prior=Lampa.Storage.get("uafilms_c_movie_providers_"+id,null);
-      if(typeof prior==="string")prior=JSON.parse(prior);
-      if(prior&&Array.isArray(prior.data)&&+prior.exp>Date.now()-86400000)
-        prior.data.forEach(function(row){rememberAshdi(key,row);});
-    }catch(ignore){}
     job=stelsUaMovieJobs[key]={api:api,rows:[],listeners:[listener],closed:false};
     function finish(err){
       if(job.closed)return;
@@ -16167,7 +15842,6 @@
     try{
       var result=api.movieProviders(id,function(row){
         if(job.closed || !row)return;
-        rememberAshdi(key,row);
         job.rows.push(row);
         job.listeners.slice().forEach(function(sub){notify(sub,"item",row);});
       },function(){finish(null);},failed);
@@ -16196,9 +15870,6 @@
       if(!source)return;
       var val=source.quality || source.height || source.resolution || "";
       if(/^(144|240|360|480|576|720|1080|1440|2160|4320)$/.test(String(val)))max=Math.max(max,+val);
-      var dims=String(source.resolution||val).match(/(\d{3,4})\s*x\s*(\d{3,4})/i);
-      var width=+(source.width||(dims&&dims[1])||0),height=+(source.height||(dims&&dims[2])||0);
-      if(width&&height)max=Math.max(max,stelsVeoVeoResolutionTier(width,height));
       max=Math.max(max,stelsExtractMaxQualityFromAny(source,0,"quality")||0);
     });
     return max?stelsQualityLabel(max):"";
@@ -16284,111 +15955,15 @@
         o
       );
     }
-    var revision=0,clickId=0;
-    function stillActive(){return !r&&(!e.uaCurrent||e.uaCurrent(s));}
-    // Keep every distinct card, including providers sent in multiple SSE events.
-    function movieCards(api,id,requestId){
-      var originalRow,cards=[],restored=false,refreshed=false;
-      function live(){return requestId===revision&&stillActive();}
-      function generic(item){return /^(ashdi|озвучення|переклад 1)$/i.test(item.title);}
-      function add(item){
-        for(var j=0;j<cards.length;j++){
-          var prev=cards[j];
-          if(prev.file!==item.file)continue;
-          if(prev.title===item.title||generic(item))return false;
-          if(generic(prev)){cards[j]=item;return true;}
-        }
-        cards.push(item);return true;
-      }
-      function render(){
-        if(!live())return;
-        stelsLog("ashdi-cards",{count:cards.length,voices:cards.map(function(it){return it.title;})});
-        v(cards.slice());
-      }
-      function receive(row,mapped){
-        if(!live()||!stelsUaMatches(row,"ashdi"))return;
-        var items=mapped||f(row),changed=false;
-        if(items.length===1&&generic(items[0]))originalRow=row;
-        if(cards.length===1&&generic(cards[0])&&items.length>1&&items.every(function(it){return !generic(it);}))cards=[];
-        stelsLog("ashdi-input",{sources:(row.sources||row.items||[]).length,tracks:items.length});
-        items.forEach(function(it){if(add(it))changed=true;});
-        if(changed)render();
-      }
-      function complete(){
-        if(!live()||cards.length!==1||!api.host)return;
-        var key=String(api.host())+"|"+id,first=cards[0];
-        var rec=uaAshdiSets.filter(function(entry){return entry.key===key;})[0];
-        if(rec&&!restored){
-          restored=true;
-          var saved=f(rec.row);
-          if(saved.some(function(it){return it.file===first.file;})){
-            saved.forEach(function(it){
-              if(it.file===first.file){if(generic(first)&&add(it))render();return;}
-              if(it.type!=="hls")return;
-              try{if(new URL(it.file).origin!==new URL(first.file).origin)return;}catch(ignore){return;}
-              loadLevels(it,function(){
-                if(!live()||!it.levelsConfirmed)return;
-                it.uiPrepared=true;
-                if(add(it))render();
-              });
-            });
-          }
-        }
-        if(originalRow&&generic(first)&&api.audioUrl){
-          uaProbe(first.file,first.headers,function(info){
-            if(!live()||cards.length!==1||!generic(cards[0])||!info.audio||info.audio.length<2)return;
-            var source=(originalRow.sources||originalRow.items)[0];
-            receive(Object.assign({},originalRow,{sources:[Object.assign({},source,{audioTracks:info.audio})]}));
-          });
-        }
-        if(!refreshed&&cards.length===1&&generic(cards[0])&&api.movieRefresh){
-          refreshed=true;
-          stelsLog("ashdi-refresh",{cards:1});
-          try{
-            var finished=false,cancel;
-            function endRefresh(){finished=true;clearTimeout(limit);}
-            var limit=setTimeout(function(){endRefresh();if(cancel)cancel();},15000);
-            var result=api.movieRefresh(id,function(row){if(!finished&&live())receive(row);},endRefresh,endRefresh);
-            function bind(fn){if(typeof fn==="function"){if(finished)fn();else cancel=fn;}}
-            if(result&&result.then)result.then(bind,endRefresh);else bind(result);
-          }catch(ignore){finished=true;clearTimeout(limit);}
-        }
-      }
-      return {receive:receive,complete:complete};
-    }
-    function loadLevels(item,cb){
-      uaProbe(item.file,item.headers,function(info){
-        item.levelsConfirmed=!!info.max;
-        item.qualitys=info.map||false;
-        if(info.max)item.quality=stelsQualityLabel(info.max);
-        cb();
-      });
-    }
     function v(t) {
       if (!r) {
         if (!t.length) return e.empty(l + ": відео не знайдено");
-        t.forEach(function(item){
-          if(!item.uiPrepared){
-            item.quality=p({sources:[item._stelsApiSource]})||item.quality&&stelsQualityLabel(stelsQualityToValue(item.quality))||"";
-            item.qualitys=false;item.uiPrepared=true;
-          }
-        });
         e.reset();
-        var current=revision;
         var i = Lampa.Storage.cache("online_view", 5e3, []);
         (t.forEach(function (t) {
           var a = Lampa.Utils.hash(t.file_id || t.file || t.title),
             r = Lampa.Timeline.view(a),
             o = Lampa.Template.get("stels_online", t);
-          if(s==="ashdi"&&!t.episode&&t.type==="hls"){
-            loadLevels(t,function(){
-              if(current!==revision||!t.quality||!stillActive())return;
-              if(o.find){
-                var badge=o.find(".online__quality").text(t.quality);
-                if(badge&&Lampa.Timeline.details)badge.append(Lampa.Timeline.details(r," / "));
-              }
-            });
-          }
           ((t.timeline = r),
             o.append(Lampa.Timeline.render(r)),
             Lampa.Timeline.details && o.find(".online__quality").append(Lampa.Timeline.details(r, " / ")),
@@ -16396,23 +15971,6 @@
               o.append('<div class="torrent-item__viewed">' + Lampa.Template.get("icon_star", {}, !0) + "</div>"),
             o.on("hover:enter", function () {
               if (!t.loading) {
-                if(t.type==="hls"&&!t.checkedLevels){
-                  if(t.checking)return;
-                  var ticket=++clickId; t.checking=true;
-                  var ready=function(){
-                    if(!t.checking)return;
-                    clearTimeout(fallback);t.checking=false;
-                    t.checkedLevels=!!t.qualitys;
-                    if(ticket===clickId&&current===revision&&stillActive())playItem();
-                  };
-                  var fallback=setTimeout(ready,850);
-                  loadLevels(t,ready);
-                  return;
-                }
-                clickId++;playItem();
-              }
-              function playItem(){
-                if(s==="ashdi")uaPreparePlayback(t);
                 ((t.loading = !0),
                   n.movie &&
                     n.movie.id &&
@@ -16426,9 +15984,7 @@
                   title:
                     ((n.movie && (n.movie.title || n.movie.name)) || "") +
                     (t.season ? " - " + t.title : " - " + l + " - " + t.voice),
-                  quality: t.qualitys || false,
-                  _stels_keep_quality: !!t.qualitys,
-                  hls_manifest_timeout: 30000,
+                  quality: t.quality,
                   headers: t.headers,
                   subtitles: t.subtitles,
                   translate: t.voice ? { title: t.voice } : void 0,
@@ -16468,8 +16024,6 @@
       }
     }
     ((this.search = function (t) {
-      var requestId=++revision;
-      clickId++;
       var i = (n = t || n).movie || {},
         a = i.tmdb_id || i.id || i.imdb_id || "",
         o = c();
@@ -16507,29 +16061,28 @@
                               : Promise.resolve();
                           })
                         ).then(function () {
-                          if(requestId===revision&&(!e.uaCurrent||e.uaCurrent(s)))v(r);
+                          v(r);
                         });
                       })
                       .catch(function (t) {
-                        if(!r&&requestId===revision&&(!e.uaCurrent||e.uaCurrent(s)))e.empty(l + ": " + ((t && t.message) || "серії не знайдено"));
+                        r || e.empty(l + ": " + ((t && t.message) || "серії не знайдено"));
                       });
                   })(o, a)
                 : (function (t, i) {
-                    var delivered = false,all=s==="ashdi"?movieCards(t,i,requestId):null;
+                    var delivered = false;
                     stelsUaMovieStream(t, i,
                       function (row) {
-                        if(requestId!==revision||!stillActive()||!stelsUaMatches(row,s)||(!all&&delivered))return;
-                        var items=f(row);
-                        if(!items.length)return;
-                        delivered=true;
-                        if(all)all.receive(row,items);else v(items);
+                        if (r || delivered || !stelsUaMatches(row,s)) return;
+                        var items = f(row);
+                        if (!items.length) return;
+                        delivered = true;
+                        v(items);
                       },
                       function () {
-                        if(all&&delivered)all.complete();
-                        if (requestId===revision && stillActive() && !delivered) e.empty(l + ": джерело не знайдено");
+                        if (!r && !delivered) e.empty(l + ": джерело не знайдено");
                       },
                       function (err) {
-                        if (requestId===revision && stillActive() && !delivered) e.empty(l + ": " + ((err && err.message) || "помилка зʼєднання"));
+                        if (!r && !delivered) e.empty(l + ": " + ((err && err.message) || "помилка зʼєднання"));
                       }
                     );
                   })(o, a))
@@ -16548,7 +16101,7 @@
         (i && i.stype && (o[i.stype] = a && null != a.index ? a.index : 0), e && e.saveChoice && e.saveChoice(o));
       }),
       (this.destroy = function () {
-        revision++;r = !0;
+        r = !0;
       }));
   }
   function uaserials(e, t) {
@@ -17032,7 +16585,7 @@
       (this.destroy = function () {
         s = !0;
         try {
-          (typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck());
+          stelsStopSafePrecheck();
         } catch (e) {}
         (a.clear(),
           n.forEach(function (e) {
@@ -17509,7 +17062,7 @@
           e.saveChoice(k));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), a.clear(), (n = null));
+        (stelsStopSafePrecheck(), a.clear(), (n = null));
       }));
   }
   function zetflix(e, t) {
@@ -17756,7 +17309,7 @@
           setTimeout(e.closeFilter, 10));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   function fancdn(e, t) {
@@ -18228,7 +17781,7 @@
           e.saveChoice(g));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   function fancdn2(e, t) {
@@ -18583,7 +18136,7 @@
           e.saveChoice(v));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   function fanserials(e, t) {
@@ -18978,7 +18531,7 @@
           e.saveChoice(k));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   function videoseed(e, t) {
@@ -19373,7 +18926,7 @@
           e.saveChoice(v));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   function vibix(e, t) {
@@ -19831,7 +19384,7 @@
           e.saveChoice(v));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   function alloha(e, t) {
@@ -21834,7 +21387,7 @@
           e.saveChoice(g));
       }),
       (this.destroy = function () {
-        (typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck());
+        stelsStopSafePrecheck();
         try {
           i.clear();
         } catch (e) {}
@@ -22122,7 +21675,7 @@
         ((h[i.stype] = a.index), e.reset(), b(), x(L()), e.saveChoice(h));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), a.clear(), (n = null));
+        (stelsStopSafePrecheck(), a.clear(), (n = null));
       }));
   }
   function tartuga(e, t) {
@@ -23852,7 +23405,6 @@
     var a = new Lampa.Reguest(),
       n = i || {},
       r = !!n.movieVoiceFilter,
-      background=!!e._stelsPrecheck,
       o = !!n.precheckAllVoices,
       s = n.sourceTitle || "CDNVideoHub",
       l = {},
@@ -23963,7 +23515,7 @@
             }),
               ("Vokino" === s && "video" === t && e && (401 === Number(e.status) || 403 === Number(e.status)))
                 ? r(e, m)
-                : o + 1 < l.length && (!background || o<1) ? k(t, i, a, n, r, o + 1, l) : r(e, m));
+                : o + 1 < l.length ? k(t, i, a, n, r, o + 1, l) : r(e, m));
           }
         ));
     }
@@ -24091,7 +23643,7 @@
         is_movie: !(l.seasons && l.seasons.length)
       }),
         e.filter(h, b, l),
-        !background && (function (e) {
+        (function (e) {
           var t = (function () {
             var e = [],
               t = {};
@@ -24651,7 +24203,6 @@
                   });
                 },
                 function (message) {
-                  if(background)return e({});
                   Lampa.Noty.show("Vokino" === s && message ? message : Lampa.Lang.translate("stels_online_nolink"));
                 }
               );
@@ -24694,7 +24245,7 @@
           e.saveChoice(b));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), a.clear(), (l = null));
+        (stelsStopSafePrecheck(), a.clear(), (l = null));
       }));
   }
   function zetflixnet(e, t, i) {
@@ -24888,7 +24439,7 @@
           n = t.items;
         function o() {
           try {
-            (G(), he(Z()), !e._stelsPrecheck && re(y.voice_name || H(y.voice), "after-render-prefetch"));
+            (G(), he(Z()), re(y.voice_name || H(y.voice), "after-render-prefetch"));
           } catch (e) {
             stelsLog("zetflixnet-render-after-quality-error", { error: (e && (e.message || e.toString())) || "" });
             try {
@@ -24946,8 +24497,8 @@
               };
             })
           }),
-          e._stelsPrecheck || (a && a.length) || !(n.length > 1)
-            ? (o(), !e._stelsPrecheck && J("after-render"))
+          (a && a.length) || !(n.length > 1)
+            ? (o(), J("after-render"))
             : (function (e) {
                 var t = B();
                 if (!t.length) return e && e();
@@ -26893,7 +26444,7 @@
           } catch (e) {}
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), a.clear(), (r = null));
+        (stelsStopSafePrecheck(), a.clear(), (r = null));
       }));
   }
   function anilibria(e, t) {
@@ -27129,7 +26680,7 @@
         ((l[i.stype] = a.index), e.reset(), u(), f(m()), e.saveChoice(l));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   function anilibria2(e, t) {
@@ -27377,7 +26928,7 @@
         ((c[i.stype] = a.index), e.reset(), p(), v(d()), e.saveChoice(c));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   function animelib(e, t) {
@@ -27817,7 +27368,7 @@
           e.saveChoice(f));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   function kodik(e, t) {
@@ -28388,7 +27939,7 @@
           e.saveChoice(m));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   function kinopub(e, t) {
@@ -28950,7 +28501,7 @@
           e.saveChoice(u));
       }),
       (this.destroy = function () {
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), i.clear(), (a = null));
+        (stelsStopSafePrecheck(), i.clear(), (a = null));
       }));
   }
   // Kinoman from Lumio 1.32.6: provider resolver runs in an opaque-origin, SRI-pinned sandbox.
@@ -31568,32 +31119,13 @@
       }),
       (this.destroy = function () {
         if (lumioKey || remoteQualityFix()) { lumioEpoch++; lumioPage = ""; remoteDisplayRun++; lampauaVoiceQualityRunId++; }
-        ((typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck()), network.clear(), (current_videos = []));
+        (stelsStopSafePrecheck(), network.clear(), (current_videos = []));
       }));
   }
   var proxyInitialized = {},
     proxyWindow = {},
     proxyCalls = {},
     default_balanser = "uafilms-tortuga";
-  var statusCache=[];
-  function sourceSnapshot(opts){
-    var movie=opts.movie||{},id=movie.tmdb_id||movie.id||movie.imdb_id;
-    if(!id||opts.clarification)return {};
-    var key=[movie.name||movie.number_of_seasons||movie.seasons||opts.method==="tv"?"tv":"movie",id,opts.season||movie.season||1,opts.episode||1,movie.title||movie.name].join("|");
-    var now=Date.now(), values={};
-    statusCache=statusCache.filter(function(entry){
-      if(now-entry.time>=90000)return false;
-      if(entry.key!==key)return true;
-      Object.keys(entry.data).forEach(function(name){
-        var row=entry.data[name];
-        if(row.status==="ok"&&row.quality&&now-row.time<90000)values[name]=row;
-      });
-      return false;
-    });
-    statusCache.push({key:key,data:values,time:now});
-    if(statusCache.length>16)statusCache.shift();
-    return values;
-  }
   function component(e) {
     var t,
       i,
@@ -32360,8 +31892,7 @@
       j = D.map(function (e) {
         return e.name;
       }),
-      V = sourceSnapshot(e),
-      refreshHeader = function(){},
+      V = {},
       H = null;
     var resumeTarget=e._stels_resume||null,resumeTimer=0,resumeDeadline=Date.now()+45000,resumeActions={},resumeLaunching=false;
     if(e._stels_resume)delete e._stels_resume;
@@ -32836,19 +32367,12 @@
         } catch (err) {}
       }, 180);
     }
-    var statusFlush=0;
-    function he(){
-      if(statusFlush || stelsComponentDestroyed)return;
-      statusFlush=setTimeout(function(){
-        statusFlush=0;
-        if(!stelsComponentDestroyed)renderStatuses();
-      },32);
-    }
-    function renderStatuses() {
+    function he() {
       try {
         var e = Lampa.Storage.get("stels_online_filter", "{}") || {}, t = j.indexOf(c);
         t < 0 && (t = 0);
-        if(e.source!==t){e.source=t;Lampa.Storage.set("stels_online_filter",e);}
+        e.source = t;
+        Lampa.Storage.set("stels_online_filter", e);
         if (stelsIsSelectBoxOpen()) {
           if (ue()) { pe(); ve(); }
           Q();
@@ -32906,16 +32430,7 @@
           );
         })(e),
         manifestSource = ["lumio-hdvb","videohub","veoveo"].indexOf(stelsNormalizeSourceKey(e)) !== -1,
-        f = manifestSource ? 1 : d ? 2 : 1,
-        started=Date.now(), received=false;
-      function preview(){
-        if(n||t!==oe)return;
-        received=true;
-        var quality=J(G(e,l||s||0)),old=V[e];
-        if(!old||old.status!=="ok"||W(quality)>W(old.quality)){
-          te(e,"ok","",quality);he();
-        }
-      }
+        f = manifestSource ? 1 : d ? 8 : 2;
       function v(t, i) {
         try {
           var a = s || 0;
@@ -32930,11 +32445,6 @@
         } catch (e) {}
       }
       function g(a, r, o) {
-        if(!n && t===oe && V[e] && V[e].status==="ok" && a!=="ok")a="ok";
-        if(!n && t===oe && /^(timeout|precheck unsupported|no search id)$/i.test(r||"")){
-          a=received||a==="ok"?"ok":"unknown";
-          p=0;
-        }
         if (!n && t === oe)
           if (!o && p > 0 && m && Date.now() - m < (manifestSource ? 14000 : d ? 5200 : 2600)) {
             try {
@@ -32963,7 +32473,7 @@
             var _ = o || (u ? J(u) : "");
             (te(e, a, r || "", _),
               stelsLog("source-precheck-result", {
-                source: e, elapsed_ms:Date.now()-started,
+                source: e,
                 status: a,
                 message: r || "",
                 quality: _ || "",
@@ -32982,7 +32492,7 @@
             function () {
               g("ok");
             },
-            p > 0 ? 280 : received ? 100 : 420
+            p > 0 ? (d ? 1600 : 900) : 520
           );
         }
       }
@@ -33022,7 +32532,6 @@
         (r.start = function () {}),
         (r.closeFilter = function () {}),
         (r.contextmenu = function (e) {
-          if(n||t!==oe)return;
           v(e, "contextmenu");
           try {
             e && e.element && v(e.element, "element");
@@ -33030,7 +32539,6 @@
           try {
             e && e.item && v(e.item, "item");
           } catch (e) {}
-          preview();
           try {
             e &&
               "function" == typeof e.file &&
@@ -33057,12 +32565,11 @@
         }),
         (r.saveChoice = function () {}),
         (r.append = function (e) {
-          if(n||t!==oe)return;
           v(e, "append-item");
           try {
             for (var t = 0; t < arguments.length; t++) v(arguments[t], "append-arg");
           } catch (e) {}
-          preview();_();
+          _();
         }),
         (r.empty = function (e) {
           g(e ? "error" : "empty", e || "");
@@ -33105,12 +32612,6 @@
           if(seen[name] && W(seen[name].quality)>=W(quality))return;
           seen[name]={quality:quality};
           publish(name,"ok","",quality);
-          if(!quality||(name==="uafilms-ashdi"&&!W(quality)))uaProbeRows(api,row,function(label){
-            if(generation!==oe || W(seen[name].quality)>=W(label))return;
-            seen[name].quality=label;
-            publish(name,"ok","manifest",label);
-            he();
-          });
           changed=true;
         });
         if(changed)he();
@@ -33150,11 +32651,7 @@
       }catch(err){failed(err);}
     }
     function ye() {
-      var t = this, slots=5;
-      try{
-        var net=navigator.connection||{};
-        if(net.saveData||/2g/i.test(net.effectiveType)||navigator.hardwareConcurrency<=2)slots=3;
-      }catch(ignore){}
+      var t = this;
       (clearTimeout(re),
         (re = setTimeout(function runPrecheck() {
           if (!se && stelsVideoHubPlaybackBusy()) { re = setTimeout(runPrecheck,2000); return; }
@@ -33169,12 +32666,12 @@
                   "wait" === t.status ||
                   ("unknown" === t.status && i-t.time>=15000) ||
                   ("iremux" === e.name && ("empty" === t.status || "error" === t.status)) ||
-                  (t.status==="error" && i-t.time>30000) ||
+                  (e.name === a && "ok" === t.status && !t.quality) ||
                   (("iptvonline" === e.name || "vkmovie" === e.name) &&
                     e.name === a &&
                     "ok" === t.status &&
                     W(t.quality || "") < 2160) ||
-                  ("ok" === t.status && !t.quality && i-t.time>15000)
+                  ("ok" === t.status && !t.quality)
                 );
               });
             try {
@@ -33198,7 +32695,7 @@
                 s = 0;
               (stelsLog("source-precheck-start", {
                 count: n.length,
-                limit: slots,
+                limit: 3,
                 sources: n.map(function (e) {
                   return e.name;
                 })
@@ -33209,12 +32706,12 @@
           function l() {
             if (o === oe && se) {
               if (n.length && stelsVideoHubPlaybackBusy()) { if(!s) setTimeout(l,2000); return; }
-              for (; s < slots && n.length;) {
+              for (; s < 3 && n.length;) {
                 if(stelsUaCheckKey(n[0].name)){
                   var group=n.filter(function(item){return stelsUaCheckKey(item.name);});
                   n=n.filter(function(item){return !stelsUaCheckKey(item.name);});
                   s++;
-                  uaCheck(group,o,function(){s--;setTimeout(l,15);});
+                  uaCheck(group,o,function(){s--;setTimeout(l,180);});
                 }else u(n.shift());
               }
               if (!s && !n.length) {
@@ -33233,12 +32730,10 @@
             (s++, stelsPrecheckNotyMuteOn("source-precheck:" + ((i && i.name) || "")), te(i.name, "wait", ""), he());
             var a = null,
               n = _e.call(t, i.name, o, function () {
-                clearTimeout(c);
-                try{stelsPrecheckNotyMuteOff("source-precheck:"+i.name);}catch(ignore){}
                 try {
                   a && a.destroy && a.destroy();
                 } catch (e) {}
-                (s--, setTimeout(l, 15));
+                (s--, setTimeout(l, 180));
               });
             if (
               ((a = (function (t, i) {
@@ -33246,9 +32741,6 @@
                   n = stelsNormalizeSourceKey(t && (t.engine || t.name));
                 try {
                   if (Object.prototype.hasOwnProperty.call(STELS_LUMIO_SOURCES, a)) return stelsLumioSource(i, e, a);
-                  if ("vkvideo" === a) return new lampauaRemoteSource(i,e,["vkvideo","vk видео","vkvideo фильм","vk видео фильм"],"VK Видео",{
-                    host:"https://beta.mitsu.tv/api",token:false,directPath:"vkmovie",preferDirect:true,movieVoiceFilter:true,sourceQualityHint:true
-                  });
                   if ("uaflix" === a || "uaflix" === n || "lampaua-uaflix" === n) return new uaflix(i, e);
                   if ("uafilm" === a || "uafilm" === n) return new uafilm(i, e);
                   if ("kinotron" === a || "kinotron" === n) return new kinotron(i, e);
@@ -33420,10 +32912,30 @@
               })(i, n.component)),
               a)
             ) {
-              var c = setTimeout(function(){
-                if(o===oe)n.finish("empty","timeout");
-                else try{if(a&&a.destroy)a.destroy();}catch(ignore){}
-              },["uaflix","uaserials","eneyida","uafilm","kinotron","lumio-hdvb","videohub","veoveo"].indexOf(i.name)>=0?16000:7000);
+              var r = !1,
+                c = setTimeout(
+                  function () {
+                    r = !0;
+                    try {
+                      a && a.destroy && a.destroy();
+                    } catch (e) {}
+                    n.finish("empty", "timeout");
+                  },
+                  -1 !==
+                    ["uaflix", "uaserials", "eneyida", "uafilm", "kinotron", "lumio-hdvb", "videohub", "veoveo"].indexOf(
+                      stelsNormalizeSourceKey(i && i.name)
+                    )
+                    ? 16e3
+                    : 7e3
+                ),
+                u = n.finish;
+              n.finish = function (e, t) {
+                r || clearTimeout(c);
+                try {
+                  stelsPrecheckNotyMuteOff("source-precheck:" + ((i && i.name) || "") + ":" + (e || ""));
+                } catch (e) {}
+                u(e, t);
+              };
               try {
                 !e.clarification && +e.movie.kinopoisk_id && i.kp
                   ? a.search(e, +e.movie.kinopoisk_id)
@@ -33437,7 +32949,7 @@
               }
             } else n.finish("error", "precheck unsupported");
           }
-        }, 80)));
+        }, 450)));
     }
     function be() {
       if(uaStop)uaStop();
@@ -33598,7 +33110,7 @@
           (f.find(".stels-online-page-title").text(n),
             f.find(".stels-online-page-meta").text(d),
             p || f.find(".stels-online-page-seasons").hide(),
-            (refreshHeader=h), h(),
+            h(),
             f.find(".stels-online-page-voice").on("hover:enter click", function () {
               return (g("voice", "Переклад"), !1);
             }),
@@ -33618,7 +33130,7 @@
                     Lampa.Controller.toggle("content");
                   },
                   onSelect: function (e) {
-                    e && e.source && t.changeBalanser(e.source);
+                    e && e.source && (t.changeBalanser(e.source), h());
                   }
                 }),
                 !1
@@ -33646,12 +33158,10 @@
         } catch (L) {}
         return (s.appendFiles(o.render()), this.search(), this.render());
       }),
-      (this.uaCurrent = function(key){return !stelsComponentDestroyed && c==="uafilms-"+key;}),
       (this.changeBalanser = function (t) {
-        if(j.indexOf(t)<0)return;
         if(resumeTarget&&t!==resumeTarget.source){resumeTarget=null;clearTimeout(resumeTimer);}
         (stelsLog("change-balanser", { from: c, to: t }),
-          (c = t), refreshHeader(),
+          (c = t),
           (k = []),
           Lampa.Storage.set("stels_online_balanser", c),
           Q(),
@@ -33685,9 +33195,10 @@
         }),
           this.loading(!0),
           this.filter({ source: j }, { source: 0 }),
+          be(),
           this.reset(),
           this.find(),
-          !se && ye.call(this));
+          ye.call(this));
       }),
       (this.cleanTitle = function (e) {
         return e.replace(/[\s.,:;’'`!?]+/g, " ").trim();
@@ -34611,7 +34122,7 @@
           var s = Math.max(Z((e || {}).voice_quality || [], 0, "quality"), W((e || {})._stels_source_quality_hint || ""));
           if (s) {
             var u = stelsNormalizeSourceKey(c);
-            if (-1 !== ["uafilms-ashdi","vokino", "iptvonline", "vkmovie", "lumio-hdvb", "videohub", "veoveo"].indexOf(u)) {
+            if (-1 !== ["vokino", "iptvonline", "vkmovie", "lumio-hdvb", "videohub", "veoveo"].indexOf(u)) {
               var p = J(G(u, s)),
                 m = (V[u] && V[u].quality) || "";
               if (
@@ -35452,7 +34963,6 @@
       Lampa.Params.trigger("stels_online_av1_support", !0),
       Lampa.Params.trigger("stels_online_save_last_balanser", !1),
       Lampa.Params.trigger("stels_online_log_enabled", !0),
-      Lampa.Params.trigger("stels_online_ashdi_aac_lc", !0),
       Lampa.Params.trigger("stels_online_videohub_aac_lc", !0),
       Lampa.Params.trigger("stels_online_android_player_fix", !1),
       Lampa.Params.trigger("stels_online_zetflixnet_voice_quality_fix", !1),
@@ -36981,7 +36491,7 @@
       if(status.indexOf("субтитри")>=0)errors.push("CAPTIONS");
       if(status.indexOf("очікування доступних")>=0)errors.push("NOT_READY");
       var rows=[
-        "Stels 1.1.227 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
+        "Stels 1.1.222 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
         "Input "+(start.input?start.input.join("x"):"?")+" > "+(out.width?out.width+"x"+out.height:"no output"),
         "Target "+(mode.target||mode.size||0)+"p FPS "+(mode.fps||0)+" CNN "+(mode.method||mode.nn||0)+" AA "+(mode.aa||0)+" TS "+(mode.ts||0)+" Sharp "+(mode.sharp||0),
         "Render "+(stats.renderFPS||0)+" fps | Rejected "+(stats.rejected||0)+" | Pairs "+(stats.motionPairs||0),
@@ -39462,7 +38972,6 @@ return  QRCode;
       i = t.html;
     }),
       (e += "\n        <div class=\"settings-param selector\" data-name=\"stels_online_videohub_aac_lc\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">VideoHub: сумісність AAC-LC</div>\n            <div class=\"settings-param__descr\">Експериментальна підказка AAC-LC для HLS.js. Якщо звук спотворено або зникає, змініть параметр і відкрийте відео повторно. Лише VideoHub.</div>\n            <div class=\"settings-param__value\"></div>\n        </div>"),
-      (e += "\n        <div class=\"settings-param selector\" data-name=\"stels_online_ashdi_aac_lc\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">Ashdi: сумісність AAC-LC</div>\n            <div class=\"settings-param__descr\">Експериментальна підказка AAC-LC для HLS.js. Якщо звук спотворено або зникає, змініть параметр і відкрийте відео повторно. Лише Ashdi.</div>\n            <div class=\"settings-param__value\"></div>\n        </div>"),
       (e +=
         '\n        <div class="settings-param selector" data-name="stels_online_log_enabled" data-type="toggle">\n            <div class="settings-param__name">Записувати лог Stels_Online</div>\n            <div class="settings-param__descr">Вмикає або вимикає запис діагностичних подій. Експорт нижче копіює вже записаний лог.</div>\n            <div class="settings-param__value"></div>\n        </div>'),
       (e +=
@@ -41750,7 +41259,7 @@ return  QRCode;
                   })
                 );
               }
-              function J(e, i, a, n, r, refresh) {
+              function J(e, i, a, n, r) {
                 return d(
                   this,
                   null,
@@ -41760,7 +41269,7 @@ return  QRCode;
                       for (;;)
                         switch (o.n) {
                           case 0:
-                            if (((s = "movie_providers_".concat(i)), refresh || !(l = H(s)) || !l.length)) {
+                            if (((s = "movie_providers_".concat(i)), !(l = H(s)) || !l.length)) {
                               o.n = 1;
                               break;
                             }
@@ -43773,7 +43282,6 @@ return  QRCode;
               }
               ((window.__STELS_UAFILMS_API__ = {
                 host: v,
-                movieRefresh: function (e,t,i,a) {return J(v(),e,t,i,a,true);},
                 movieProviders: function (e, t, i, a) {
                   return J(v(), e, t, i, a);
                 },
