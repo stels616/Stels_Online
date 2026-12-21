@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.220",
+  var STELS_ONLINE_VERSION = "1.1.195",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -2507,7 +2507,7 @@
       storage: stelsStorageSnapshot()
     };
     return (
-      "Stels_Online debug log\n\nPicture diagnostics 1.1.220:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
+      "Stels_Online debug log\n\nPicture diagnostics 1.1.222:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
       stelsSafeJson(
         (function () {
           try {
@@ -15807,6 +15807,73 @@
         s = [];
       }));
   }
+  // A single movie stream serves the player and any simultaneous status checks.
+  // The embedded API continues to own the completed-response cache.
+  var stelsUaMovieJobs = Object.create(null);
+  function stelsUaMovieStream(api,id,onItem,onDone,onError) {
+    var key=String(api.host ? api.host() : "")+"|"+String(id);
+    var job=stelsUaMovieJobs[key], listener={item:onItem,done:onDone,error:onError};
+    function notify(target,method,value) {
+      try { target[method](value); }
+      catch(err){ stelsLog("uafilms-callback-error",{stage:method,message:String(err.message||err)}); }
+    }
+    function leave(){
+      var pos=job.listeners.indexOf(listener);
+      if(pos>=0)job.listeners.splice(pos,1);
+    }
+    if(job && job.api===api){
+      job.listeners.push(listener);
+      job.rows.slice().forEach(function(row){notify(listener,"item",row);});
+      return leave;
+    }
+    job=stelsUaMovieJobs[key]={api:api,rows:[],listeners:[listener],closed:false};
+    function finish(err){
+      if(job.closed)return;
+      job.closed=true;
+      clearTimeout(job.timer);
+      if(stelsUaMovieJobs[key]===job)delete stelsUaMovieJobs[key];
+      job.listeners.splice(0).forEach(function(sub){notify(sub,err?"error":"done",err);});
+    }
+    function failed(err){finish(err||new Error("UAFilms unavailable"));}
+    job.timer=setTimeout(function(){
+      finish(new Error("UAFilms timeout"));
+      if(job.cancel)try{job.cancel();}catch(ignore){}
+    },24000);
+    try{
+      var result=api.movieProviders(id,function(row){
+        if(job.closed || !row)return;
+        job.rows.push(row);
+        job.listeners.slice().forEach(function(sub){notify(sub,"item",row);});
+      },function(){finish(null);},failed);
+      function remember(cancel){
+        if(typeof cancel!=="function")return;
+        if(job.closed){try{cancel();}catch(ignore){}}
+        else job.cancel=cancel;
+      }
+      if(result && typeof result.then==="function")result.then(remember,failed);
+      else remember(result);
+    }catch(err){failed(err);}
+    return leave;
+  }
+  function stelsUaCheckKey(name){
+    return /^uafilms-(?:tortuga|ashdi|zetvideo)$/.test(name||"");
+  }
+  function stelsUaMatches(row,key){
+    if(!row)return false;
+    var provider=row.provider||{};
+    return [row.name,row.provider,provider.name,provider.id].join(" ").toLowerCase().indexOf(key)>=0 &&
+      !!((row.sources && row.sources.length)||(row.items && row.items.length));
+  }
+  function stelsUaQuality(row){
+    var max=0;
+    ((row.sources && row.sources.length ? row.sources : row.items)||[]).forEach(function(source){
+      if(!source)return;
+      var val=source.quality || source.height || source.resolution || "";
+      if(/^(144|240|360|480|576|720|1080|1440|2160|4320)$/.test(String(val)))max=Math.max(max,+val);
+      max=Math.max(max,stelsExtractMaxQualityFromAny(source,0,"quality")||0);
+    });
+    return max?stelsQualityLabel(max):"";
+  }
   function stelsUAFilmsProvider(e, t, i, a) {
     var n = t || {},
       r = !1,
@@ -15820,29 +15887,11 @@
         return null;
       }
     }
-    function u(e) {
-      e = Array.isArray(e) ? e : [];
-      for (var t = 0; t < e.length; t++) {
-        var i = e[t] || {},
-          a = i.provider || {};
-        if (
-          -1 !== [i.name, i.provider, a.name, a.id].join(" ").toLowerCase().indexOf(s) &&
-          ((i.sources && i.sources.length) || (i.items && i.items.length))
-        )
-          return i;
-      }
+    function u(rows) {
+      for(var j=0;j<(rows||[]).length;j++)if(stelsUaMatches(rows[j],s))return rows[j];
       return null;
     }
-    function p(e) {
-      var t = 0;
-      return (
-        ((e && (e.sources || e.items)) || []).forEach(function (e) {
-          ((t = Math.max(t, stelsExtractMaxQualityFromAny(e, 0, "quality") || 0)),
-            (t = Math.max(t, stelsExtractMaxQualityFromAny((e && (e.url || e.file)) || "", 0, "url") || 0)));
-        }),
-        t ? stelsQualityLabel(t) : ""
-      );
-    }
+    function p(row){return stelsUaQuality(row);}
     function m(e, t) {
       var i = c(),
         a = String((e && (e.url || e.file || e.src)) || "");
@@ -15974,56 +16023,11 @@
           stelsLog("uafilms-provider-results", { source: l, count: t.length }));
       }
     }
-    function h(t) {
-      if (!r && e && e._stelsPrecheck) {
-        var i = u(t);
-        if (!i) return e.empty(l + ": джерело не знайдено");
-        var a = p(i) || "1080p";
-        (stelsLog("uafilms-provider-precheck", {
-          source: l,
-          providers: (i.sources || i.items || []).length,
-          quality: a
-        }),
-          e.append([{ title: l, quality: a, file: "https://films.aartzz.pp.ua/" }]));
-      }
-    }
     ((this.search = function (t) {
       var i = (n = t || n).movie || {},
         a = i.tmdb_id || i.id || i.imdb_id || "",
         o = c();
-      return e && e._stelsPrecheck
-        ? o && a
-          ? void (i.name || i.number_of_seasons || i.seasons || "tv" === n.method
-              ? (function (t, i) {
-                  t.season(i, 1)
-                    .then(function (a) {
-                      if (!r && e._stelsPrecheck) {
-                        var n = (a && a.episodes) || [],
-                          o = (n[0] && (n[0].episode_number || 1)) || 1;
-                        return t.tvEpisodeProviders(i, 1, o).then(h);
-                      }
-                    })
-                    .catch(function (t) {
-                      !r && e._stelsPrecheck && e.empty(l + ": " + ((t && t.message) || "серії не знайдено"));
-                    });
-                })(o, a)
-              : (function (t, i) {
-                  var a = [];
-                  t.movieProviders(
-                    i,
-                    function (e) {
-                      e && a.push(e);
-                    },
-                    function () {
-                      h(a);
-                    },
-                    function (t) {
-                      !r && e._stelsPrecheck && e.empty(l + ": " + ((t && t.message) || "помилка зʼєднання"));
-                    }
-                  );
-                })(o, a))
-          : e.empty(l + ": немає TMDB ID")
-        : a
+      return a
           ? o
             ? void (i.name || i.number_of_seasons || i.seasons || "tv" === n.method
                 ? (function (t, i) {
@@ -16065,19 +16069,20 @@
                       });
                   })(o, a)
                 : (function (t, i) {
-                    var a = [];
-                    t.movieProviders(
-                      i,
-                      function (e) {
-                        e && a.push(e);
+                    var delivered = false;
+                    stelsUaMovieStream(t, i,
+                      function (row) {
+                        if (r || delivered || !stelsUaMatches(row,s)) return;
+                        var items = f(row);
+                        if (!items.length) return;
+                        delivered = true;
+                        v(items);
                       },
                       function () {
-                        var t = u(a);
-                        if (!t) return e.empty(l + ": джерело не знайдено");
-                        v(f(t));
+                        if (!r && !delivered) e.empty(l + ": джерело не знайдено");
                       },
-                      function (t) {
-                        r || e.empty(l + ": " + ((t && t.message) || "помилка зʼєднання"));
+                      function (err) {
+                        if (!r && !delivered) e.empty(l + ": " + ((err && err.message) || "помилка зʼєднання"));
                       }
                     );
                   })(o, a))
@@ -32151,12 +32156,14 @@
         ? a + " ✓" + (o ? " " + o : "")
         : "empty" === r || "error" === r
           ? a + " ✕"
+          : "unknown" === r ? a + " ?"
           : "wait" === r
             ? a + " ⏳" + (o ? " " + o : "")
             : a;
     }
     function ae(e) {
       var t = String(e || "")
+        .replace(/\s+\?\s*$/, "")
         .replace(/\s+/g, " ")
         .trim();
       return (t = t.replace(/\s*[✅❌⏳✓✔✕✖]\s*(?:[•·-]?\s*(?:8K|4K|2K|[1-9][0-9]{2,3}p?))?\s*$/gi, "").trim())
@@ -32200,7 +32207,7 @@
                 a = (function (e) {
                   var t = stelsNormalizeSourceKey((e && e.name) || e),
                     i = V[t] && V[t].status;
-                  return "ok" === i ? "ok" : "empty" === i || "error" === i ? "error" : "wait" === i ? "wait" : "";
+                  return "unknown" === i ? "unknown" : "ok" === i ? "ok" : "empty" === i || "error" === i ? "error" : "wait" === i ? "wait" : "";
                 })(e),
                 n = (function (e) {
                   var t = stelsNormalizeSourceKey((e && e.name) || e);
@@ -32211,6 +32218,8 @@
                     ? '<span class="stels-online-source-status-icon stels-online-source-status-ok" style="color:#00d36f!important;-webkit-text-fill-color:#00d36f!important">✓</span>'
                     : "error" === e
                       ? '<span class="stels-online-source-status-icon stels-online-source-status-error" style="color:#ff3b30!important;-webkit-text-fill-color:#ff3b30!important">✕</span>'
+                      : "unknown" === e
+                        ? '<span class="stels-online-source-status-icon" style="color:#ffb300!important">?</span>'
                       : "wait" === e
                         ? '<span class="stels-online-source-status-icon stels-online-source-status-wait" style="color:#ffd400!important;-webkit-text-fill-color:#ffd400!important">⏳</span>'
                         : "";
@@ -32574,6 +32583,73 @@
         { component: r, finish: g }
       );
     }
+    var uaStop=null;
+    // One queue slot for all enabled UAFilms rows. Publish each answer before
+    // the server sends its final event, including when that event never arrives.
+    function uaCheck(group,generation,release){
+      var movie=e.movie||{},id=movie.tmdb_id||movie.id||movie.imdb_id;
+      var api=window.__STELS_UAFILMS_API__,seen={},ended=false,detach=null,started=Date.now();
+      var series=!!(movie.name||movie.number_of_seasons||movie.seasons||e.method==="tv");
+      var season=parseInt(e.season||movie.season||1,10)||1;
+      function live(){return !ended && generation===oe;}
+      function close(){
+        if(ended)return;
+        ended=true;clearTimeout(timer);
+        if(detach)detach();
+        if(uaStop===close)uaStop=null;
+      }
+      function publish(name,status,message,quality){
+        te(name,status,message,quality);
+        stelsLog("source-precheck-result",{source:name,status:status,message:message,quality:quality,verified_quality:quality,elapsed_ms:Date.now()-started});
+      }
+      function receive(row){
+        if(!live())return;
+        var changed=false;
+        group.forEach(function(source){
+          var name=source.name;
+          if(!stelsUaMatches(row,name.slice(8)))return;
+          var quality=stelsUaQuality(row);
+          if(seen[name] && W(seen[name].quality)>=W(quality))return;
+          seen[name]={quality:quality};
+          publish(name,"ok","",quality);
+          changed=true;
+        });
+        if(changed)he();
+      }
+      function complete(err){
+        if(!live())return;
+        close();
+        group.forEach(function(source){
+          if(!seen[source.name])publish(source.name,err?"unknown":"empty",err?"UAFilms: "+err:"джерело не знайдено","");
+        });
+        he();
+        release();
+      }
+      function failed(err){complete(/timeout/i.test(String(err&&err.message||err))?"timeout":"помилка запиту");}
+      var timer=setTimeout(function(){complete("timeout");},24000);
+      uaStop=close;
+      group.forEach(function(source){te(source.name,"wait","");});
+      he();
+      if(!api||!id)return complete("немає API або ID");
+      try{
+        if(!series){
+          detach=stelsUaMovieStream(api,id,receive,function(){complete("");},failed);
+          if(ended)detach();
+        }else{
+          api.season(id,season).then(function(info){
+            if(!live())return;
+            var episodes=info&&info.episodes||[],first=episodes[0]||{};
+            var episode=first.episode_number||first.number||1;
+            return api.tvEpisodeProviders(id,season,episode).then(function(rows){
+              if(!live())return;
+              if(!Array.isArray(rows))return complete("невірна відповідь");
+              rows.forEach(receive);
+              complete("");
+            });
+          }).catch(failed);
+        }
+      }catch(err){failed(err);}
+    }
     function ye() {
       var t = this;
       (clearTimeout(re),
@@ -32588,6 +32664,7 @@
                 return (
                   !(t && t.time && i - t.time < 12e5) ||
                   "wait" === t.status ||
+                  ("unknown" === t.status && i-t.time>=15000) ||
                   ("iremux" === e.name && ("empty" === t.status || "error" === t.status)) ||
                   (e.name === a && "ok" === t.status && !t.quality) ||
                   (("iptvonline" === e.name || "vkmovie" === e.name) &&
@@ -32627,9 +32704,16 @@
             }
           }
           function l() {
-            if (o === oe) {
+            if (o === oe && se) {
               if (n.length && stelsVideoHubPlaybackBusy()) { if(!s) setTimeout(l,2000); return; }
-              for (; s < 3 && n.length;) u(n.shift());
+              for (; s < 3 && n.length;) {
+                if(stelsUaCheckKey(n[0].name)){
+                  var group=n.filter(function(item){return stelsUaCheckKey(item.name);});
+                  n=n.filter(function(item){return !stelsUaCheckKey(item.name);});
+                  s++;
+                  uaCheck(group,o,function(){s--;setTimeout(l,180);});
+                }else u(n.shift());
+              }
               if (!s && !n.length) {
                 se = !1;
                 try {
@@ -32640,7 +32724,7 @@
                     silent_ms_left: Math.max(0, stelsPrecheckSilentUntil - Date.now())
                   }));
               }
-            } else se = !1;
+            }
           }
           function u(i) {
             (s++, stelsPrecheckNotyMuteOn("source-precheck:" + ((i && i.name) || "")), te(i.name, "wait", ""), he());
@@ -32659,9 +32743,6 @@
                   if (Object.prototype.hasOwnProperty.call(STELS_LUMIO_SOURCES, a)) return stelsLumioSource(i, e, a);
                   if ("uaflix" === a || "uaflix" === n || "lampaua-uaflix" === n) return new uaflix(i, e);
                   if ("uafilm" === a || "uafilm" === n) return new uafilm(i, e);
-                  if ("uafilms-ashdi" === a) return new stelsUAFilmsProvider(i, e, "ashdi", "Ashdi");
-                  if ("uafilms-tortuga" === a) return new stelsUAFilmsProvider(i, e, "tortuga", "Tortuga");
-                  if ("uafilms-zetvideo" === a) return new stelsUAFilmsProvider(i, e, "zetvideo", "ZetVideo");
                   if ("kinotron" === a || "kinotron" === n) return new kinotron(i, e);
                   if ("klonfun" === a || "lampaua-klonfun" === n)
                     return new lampauaRemoteSource(i, e, ["klonfun", "klon fun", "lme_klonfun"], "KlonFun", {
@@ -32871,6 +32952,7 @@
         }, 450)));
     }
     function be() {
+      if(uaStop)uaStop();
       (clearTimeout(re), oe++, (se = !1));
       try {
         ((stelsPrecheckSilentNoty = 0), stelsArmPrecheckNotyMute(2500));
@@ -36375,6 +36457,7 @@
     // into the code. Never serialize a stream address, log object or user agent.
     function pictureBrief(){
       var hist=stelsPictureHistory,part=[],start={},out={},stats={},errors=[],trail=[],lastFailure="";
+      var paths={},selected="none";
       var platform=/Tizen[ \/]([0-9.]+)/i.exec(ua),chrome=/Chrom(?:e|ium)\/([0-9]+)/i.exec(ua);
       function token(s){return String(s||"").replace(/[^A-Za-z0-9_-]/g,"").slice(0,20);}
       function code(s){
@@ -36384,7 +36467,7 @@
         for(var i=0;i<keys.length;i++)if(keys[i].test(t))return labels[i];
         return "OTHER";
       }
-      var steps={"ініціалізація":"init","відеотекстура":"video","прев’ю":"preview","відновлення прев’ю":"restore","Canvas 2D":"canvas","RGBA":"rgba","реконструкція":"cnn","згладжування":"aa","буфер екрана":"screen","показ кадру":"display"};
+      var steps={"canvas":"canvas","rgba":"rgba","video":"video","rgb":"rgb","sub":"sub","rgbSub":"rgbSub","bitmap":"bitmap","alloc":"alloc","bind":"bind","setup":"setup","ініціалізація":"init","відеотекстура":"video","прев’ю":"preview","відновлення прев’ю":"restore","Canvas 2D":"canvas","RGBA":"rgba","реконструкція":"cnn","згладжування":"aa","буфер екрана":"screen","показ кадру":"display"};
       for(var i=hist.length-1;i>=0;i--){
         var item=hist[i];
         part.unshift(item);
@@ -36394,6 +36477,8 @@
         var d=item.data||{},ev=item.event;
         if(ev==="start"||ev==="attempt")start=d;
         if(ev==="first-frame")out=d;
+        if(ev==="route-failed")paths[token(d.path)]=token(d.cause);
+        if(ev==="capture-switch")selected=token(d.path);
         if(ev==="stats")stats=d;
         if(ev==="gl-error")errors.push((steps[d.step]||"gpu")+"="+Number(d.code));
         if(ev==="unavailable")errors.push(token(d.issue)+" opaque="+Number(d.opaque)+" green="+Number(d.green)+" black="+Number(d.black));
@@ -36406,11 +36491,12 @@
       if(status.indexOf("субтитри")>=0)errors.push("CAPTIONS");
       if(status.indexOf("очікування доступних")>=0)errors.push("NOT_READY");
       var rows=[
-        "Stels 1.1.220 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
+        "Stels 1.1.222 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
         "Input "+(start.input?start.input.join("x"):"?")+" > "+(out.width?out.width+"x"+out.height:"no output"),
         "Target "+(mode.target||mode.size||0)+"p FPS "+(mode.fps||0)+" CNN "+(mode.method||mode.nn||0)+" AA "+(mode.aa||0)+" TS "+(mode.ts||0)+" Sharp "+(mode.sharp||0),
         "Render "+(stats.renderFPS||0)+" fps | Rejected "+(stats.rejected||0)+" | Pairs "+(stats.motionPairs||0),
         "Max texture "+(start.gl||"?")+" | rVFC "+(start.frameCallback?1:0),
+        "Path "+selected+" | Tests "+(Object.keys(paths).map(function(k){return k+"="+paths[k];}).join(" ")||"-"),
         "Events "+(trail.slice(-5).join(">")||"none"),
         "Errors "+(errors.slice(-3).join(" / ")||"none")
       ];
@@ -38211,7 +38297,7 @@ return  QRCode;
       if (!gl) throw Error("WebGL недоступний");
       var raf=0,cb=0,dead=false,tex=[],program=gl.createProgram(),buf=gl.createBuffer();
       s.dispose=function(){
-        dead=true;
+        dead=true;releaseBitmap();
         if(stage)stage.width=0;
         if(probe)probe.width=0;
         if(programs)programs.forEach(function(pr){gl.deleteProgram(pr);});
@@ -38323,7 +38409,7 @@ return  QRCode;
       var rgb=stage.getContext("2d");
       var W=Math.max(4,Math.min(mobile?144:192,Math.floor(w/4)*4)),H=Math.max(4,Math.min(192,Math.floor(h/4)*4,Math.round(W*h/w/4)*4));
       var probe=document.createElement("canvas");probe.width=W;probe.height=H;
-      var probeCtx=probe.getContext("2d",{willReadFrequently:true}),byteUpload=false;
+      var probeCtx=probe.getContext("2d",{willReadFrequently:true});
       if(!probeCtx)throw Error("Canvas 2D недоступний");
       var flow=cfg.fps?motionGrid(W,H):null,gray=new Uint8Array(W*H),prior=new Uint8Array(W*H);
       var smoothDuration=0,missed=0,triedDirect=false;
@@ -38423,7 +38509,7 @@ return  QRCode;
         return pr;
       }
       var copy=makePass(false),restore=cfg.ts?makePass(useNN,false,true):useNN?makePass(true):copy,resolve=aa?makePass(false,true):null;
-      gl.useProgram(program);
+      gl.useProgram(program);checkGL("setup");
       function targetBuffer(unit,width,height,pr){
         gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
         gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex[unit],0);
@@ -38438,8 +38524,8 @@ return  QRCode;
       function checkGL(step){
         var code=gl.getError();
         if(code!==gl.NO_ERROR){
-          report("gl-error",{step:step,code:code});
-          throw Error("WebGL · "+step+" ("+code+")");
+          if(!failures || !failures[step])report("gl-error",{step:step,code:code});
+          var err=Error("WebGL · "+step+" ("+code+")");err.glCode=code;throw err;
         }
       }
       // Read only a small Canvas2D copy. No WebGL readback or probe FBO.
@@ -38447,7 +38533,9 @@ return  QRCode;
         probeCtx.clearRect(0,0,W,H);
         if(preview)probeCtx.drawImage(source,0,c.height-H,W,H,0,0,W,H);
         else probeCtx.drawImage(source,0,0,W,H);
-        var sampleData=probeCtx.getImageData(0,0,W,H).data;
+        return measure(probeCtx.getImageData(0,0,W,H).data,input);
+      }
+      function measure(sampleData,input){
         var green=0,opaque=0,black=0,sum=0,total=W*H;
         for(var j=0,p=0;j<sampleData.length;j+=4,p++){
           var r=sampleData[j],g=sampleData[j+1],b=sampleData[j+2];
@@ -38459,11 +38547,83 @@ return  QRCode;
         var issue=opaque<total*.92 && black>=total*.995?"transparent":green>total*.35&&green+black>total*.94?"green":black>=total*.995?"black":"";
         return {issue:issue,sum:sum,black:black,opaque:opaque,green:green};
       }
-      function upload(useVideo){
+      // Each path is local to one video size and GL context. A rejected GL
+      // format is retired until that context is replaced. Blank frames can recover.
+      var route="",excluded={},failures={},preferGPU=false,format=gl.RGBA;
+      var tv=/Tizen/i.test(ua),painted=false,bitmap=null,pending=false,requestedAt=0,bitmapOff=false;
+      function releaseBitmap(){
+        if(bitmap && bitmap.close)bitmap.close();
+        bitmap=null;
+      }
+      function requestBitmap(){
+        if(pending || bitmap || bitmapOff || typeof window.createImageBitmap!=="function")return;
+        pending=true;requestedAt=performance.now();
+        try{
+          window.createImageBitmap(v).then(function(image){
+            pending=false;
+            if(dead || bitmapOff || v.seeking || image.width!==w || image.height!==h){
+              if(image.close)image.close();return;
+            }
+            bitmap=image;retryAt=0;
+          },function(err){
+            pending=false;bitmapOff=true;
+            if(!dead)report("route-failed",{path:"bitmap",cause:err && err.name==="SecurityError"?"cors":"unsupported"});
+          });
+        }catch(ignore){pending=false;bitmapOff=true;}
+      }
+      function rawProbe(bytes){
+        var small=new Uint8Array(W*H*4),at=0;
+        for(var y=0;y<H;y++){
+          var row=Math.floor((y+.5)*h/H)*w;
+          for(var x=0;x<W;x++){
+            var p=4*(row+Math.floor((x+.5)*w/W));
+            small[at++]=bytes[p];small[at++]=bytes[p+1];small[at++]=bytes[p+2];small[at++]=bytes[p+3];
+          }
+        }
+        return measure(small,true);
+      }
+      function ensureFormat(wanted){
+        if(format!==wanted){
+          gl.texImage2D(gl.TEXTURE_2D,0,wanted,w,h,0,wanted,gl.UNSIGNED_BYTE,null);
+          checkGL("alloc");format=wanted;
+        }
+      }
+      function upload(path){
         gl.activeTexture(gl.TEXTURE0+3);
-        if(useVideo || !rgb){
-          gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,v);
-          checkGL("відеотекстура");
+        gl.bindTexture(gl.TEXTURE_2D,tex[3]);
+        checkGL("bind");
+        if(path==="canvas" || path==="rgba"){
+          if(!painted){
+            rgb.clearRect(0,0,w,h);
+            rgb.drawImage(v,0,0,w,h);
+            painted=true;
+          }
+          var bytes=null,sample;
+          if(path==="rgba"){
+            var pixels=rgb.getImageData(0,0,w,h).data;
+            bytes=new Uint8Array(pixels.buffer,pixels.byteOffset,pixels.byteLength);
+            sample=rawProbe(bytes);
+          }else sample=inspect(stage,true,false);
+          if(sample.issue)return sample;
+          ensureFormat(gl.RGBA);
+          if(bytes)gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,bytes);
+          else gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,stage);
+          checkGL(path);
+          return sample;
+        }
+        if(path==="sub" || path==="rgbSub"){
+          var subFormat=path==="rgbSub"?gl.RGB:gl.RGBA;
+          ensureFormat(subFormat);
+          gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,subFormat,gl.UNSIGNED_BYTE,v);
+          checkGL(path);
+        }else{
+          var fmt=path==="rgb"?gl.RGB:gl.RGBA;
+          gl.texImage2D(gl.TEXTURE_2D,0,fmt,fmt,gl.UNSIGNED_BYTE,path==="bitmap"?bitmap:v);
+          checkGL(path);format=fmt;
+        }
+        return previewTexture();
+      }
+      function previewTexture(){
           // Some TV decoders expose pixels only through a video texture.
           // Render a temporary preview, then replace it before presentation.
           gl.bindFramebuffer(gl.FRAMEBUFFER,null);
@@ -38479,30 +38639,64 @@ return  QRCode;
             checkGL("відновлення прев’ю");
           }
           return snapshot;
+
+      }
+      function chooseCapture(){
+        if(pending && performance.now()-requestedAt>750){
+          pending=false;bitmapOff=true;report("route-failed",{path:"bitmap",cause:"timeout"});
         }
-        rgb.clearRect(0,0,w,h);
-        rgb.drawImage(v,0,0,w,h);
-        var sample=inspect(stage,true,false);
-        if(sample.issue)return sample;
-        if(!byteUpload){
-          try{
-            gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,stage);
-            checkGL("Canvas 2D");
-          }catch(err){
-            if(err.name==="SecurityError")throw err;
-            byteUpload=true;report("capture-retry",{path:"RGBA"});
+        painted=false;
+        var order=tv?["canvas","rgba","sub","rgbSub","rgb","video"]:["canvas","rgba","video","sub","rgb"];
+        var preferred=preferGPU?"sub":route;
+        preferGPU=false;
+        if(preferred)order.unshift(preferred);
+        if(bitmap)order.unshift("bitmap");
+        var tried={},result=null;
+        for(var i=0;i<order.length;i++){
+          var path=order[i];
+          if(tried[path] || excluded[path] || ((path==="canvas" || path==="rgba") && !rgb))continue;
+          tried[path]=true;
+          var r;
+          try {r=upload(path);}
+          catch(err){
+            if(err.name==="SecurityError" || err.glCode===1285 || err.glCode===37442 || gl.isContextLost())throw err;
+            var code=err.glCode || gl.getError();
+            if(code===1280 || code===1281 || code===1282 || err.name==="TypeError")excluded[path]=true;
+            if(!failures[path]){
+              report("route-failed",{path:path,cause:code?String(code):"exception"});
+              failures[path]=true;
+            }
+            if(path==="bitmap")bitmapOff=true;
+            continue;
           }
+          if(r.issue){
+            if(!result)result=r;
+            if(failures[path]!==r.issue){
+              report("route-failed",{path:path,cause:r.issue});
+              failures[path]=r.issue;
+            }
+            if(path==="bitmap")bitmapOff=true;
+            // Do not test multiple routes for a single dark frame in a working stream.
+            if(path===route && !bad && r.issue!=="transparent")break;
+            if(!tv && !bad && !route && path==="canvas")break;
+            continue;
+          }
+          if(route!==path){
+            route=path;ready=false;
+            report("capture-switch",{path:path});
+          }
+          direct=path!=="canvas" && path!=="rgba";
+          if(path==="bitmap"){releaseBitmap();requestBitmap();}
+          else if(bitmap)releaseBitmap();
+          return r;
         }
-        if(byteUpload){
-          var raw=rgb.getImageData(0,0,w,h).data;
-          gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(raw.buffer,raw.byteOffset,raw.byteLength));
-          checkGL("RGBA");
-        }
-        return sample;
+        releaseBitmap();
+        if(!result || result.issue!=="black")requestBitmap();
+        return result || {issue:"no-input",opaque:0,green:0,black:0};
       }
       function hideInvalid(now,result){
         if(!bad || bad===3)report("unavailable",result);
-        if(result.issue==="capture")throw Error("немає доступу до відеошару");
+
         bad++;rejected++;span=0;ready=false;dirty=false;lastMedia=null;
         c.style.display="none";
         status="Оригінал · "+(result.issue==="black"?"темний кадр":result.issue==="green"?"зелений кадр від декодера":"немає доступу до відеошару");
@@ -38511,17 +38705,8 @@ return  QRCode;
       function capture(now,media){
         if(v.readyState<2 || v.seeking || now<retryAt)return;
         var began=performance.now(),result;
-        try {result=upload(direct);}catch(err){
-          if(err.name==="SecurityError")throw err;
-          result={issue:"capture"};
-        }
-        if(result.issue && (direct || legacy || bad>=1 || result.issue==="capture")){
-          var other=upload(!direct);
-          if(!other.issue){
-            direct=!direct;result=other;ready=false;
-            report("capture-switch",{path:direct?"video-texture":"canvas"});
-          }
-        }
+        if(route==="bitmap" && !bitmap && pending && performance.now()-requestedAt<=750)return;
+        result=chooseCapture();
         if(result.issue){hideInvalid(now,result);return;}
         if(bad){report("recovered",{after:bad});firstFrame=true;start=0;count=0;}
         bad=0;retryAt=0;
@@ -38550,7 +38735,7 @@ return  QRCode;
         var cost=performance.now()-began;
         missed=cost>55?missed+1:Math.max(0,missed-1);
         if(missed>=5 && !direct && !triedDirect){
-          triedDirect=true;direct=true;missed=0;report("capture-switch",{path:"video-texture",reason:"slow"});
+          triedDirect=true;preferGPU=true;missed=0;
         }
         if(missed>=10)throw Error("пристрій не встигає обробляти кадри");
       }
@@ -38564,7 +38749,9 @@ return  QRCode;
         if(firstFrame || now-lastCheck>1000){
           var check=inspect(c,false,false);lastCheck=now;
           if(check.issue){
-            if(!direct && !byteUpload){byteUpload=true;report("capture-retry",{path:"RGBA",reason:check.issue});}
+            if(route==="canvas" && check.issue!=="green"){
+              route="rgba";report("capture-retry",{path:route,reason:check.issue});
+            }
             hideInvalid(now,check);return;
           }
         }
