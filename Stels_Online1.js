@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.222",
+  var STELS_ONLINE_VERSION = "1.1.221",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -2507,7 +2507,7 @@
       storage: stelsStorageSnapshot()
     };
     return (
-      "Stels_Online debug log\n\nPicture diagnostics 1.1.222:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
+      "Stels_Online debug log\n\nPicture diagnostics 1.1.221:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
       stelsSafeJson(
         (function () {
           try {
@@ -15807,73 +15807,6 @@
         s = [];
       }));
   }
-  // A single movie stream serves the player and any simultaneous status checks.
-  // The embedded API continues to own the completed-response cache.
-  var stelsUaMovieJobs = Object.create(null);
-  function stelsUaMovieStream(api,id,onItem,onDone,onError) {
-    var key=String(api.host ? api.host() : "")+"|"+String(id);
-    var job=stelsUaMovieJobs[key], listener={item:onItem,done:onDone,error:onError};
-    function notify(target,method,value) {
-      try { target[method](value); }
-      catch(err){ stelsLog("uafilms-callback-error",{stage:method,message:String(err.message||err)}); }
-    }
-    function leave(){
-      var pos=job.listeners.indexOf(listener);
-      if(pos>=0)job.listeners.splice(pos,1);
-    }
-    if(job && job.api===api){
-      job.listeners.push(listener);
-      job.rows.slice().forEach(function(row){notify(listener,"item",row);});
-      return leave;
-    }
-    job=stelsUaMovieJobs[key]={api:api,rows:[],listeners:[listener],closed:false};
-    function finish(err){
-      if(job.closed)return;
-      job.closed=true;
-      clearTimeout(job.timer);
-      if(stelsUaMovieJobs[key]===job)delete stelsUaMovieJobs[key];
-      job.listeners.splice(0).forEach(function(sub){notify(sub,err?"error":"done",err);});
-    }
-    function failed(err){finish(err||new Error("UAFilms unavailable"));}
-    job.timer=setTimeout(function(){
-      finish(new Error("UAFilms timeout"));
-      if(job.cancel)try{job.cancel();}catch(ignore){}
-    },24000);
-    try{
-      var result=api.movieProviders(id,function(row){
-        if(job.closed || !row)return;
-        job.rows.push(row);
-        job.listeners.slice().forEach(function(sub){notify(sub,"item",row);});
-      },function(){finish(null);},failed);
-      function remember(cancel){
-        if(typeof cancel!=="function")return;
-        if(job.closed){try{cancel();}catch(ignore){}}
-        else job.cancel=cancel;
-      }
-      if(result && typeof result.then==="function")result.then(remember,failed);
-      else remember(result);
-    }catch(err){failed(err);}
-    return leave;
-  }
-  function stelsUaCheckKey(name){
-    return /^uafilms-(?:tortuga|ashdi|zetvideo)$/.test(name||"");
-  }
-  function stelsUaMatches(row,key){
-    if(!row)return false;
-    var provider=row.provider||{};
-    return [row.name,row.provider,provider.name,provider.id].join(" ").toLowerCase().indexOf(key)>=0 &&
-      !!((row.sources && row.sources.length)||(row.items && row.items.length));
-  }
-  function stelsUaQuality(row){
-    var max=0;
-    ((row.sources && row.sources.length ? row.sources : row.items)||[]).forEach(function(source){
-      if(!source)return;
-      var val=source.quality || source.height || source.resolution || "";
-      if(/^(144|240|360|480|576|720|1080|1440|2160|4320)$/.test(String(val)))max=Math.max(max,+val);
-      max=Math.max(max,stelsExtractMaxQualityFromAny(source,0,"quality")||0);
-    });
-    return max?stelsQualityLabel(max):"";
-  }
   function stelsUAFilmsProvider(e, t, i, a) {
     var n = t || {},
       r = !1,
@@ -15887,11 +15820,29 @@
         return null;
       }
     }
-    function u(rows) {
-      for(var j=0;j<(rows||[]).length;j++)if(stelsUaMatches(rows[j],s))return rows[j];
+    function u(e) {
+      e = Array.isArray(e) ? e : [];
+      for (var t = 0; t < e.length; t++) {
+        var i = e[t] || {},
+          a = i.provider || {};
+        if (
+          -1 !== [i.name, i.provider, a.name, a.id].join(" ").toLowerCase().indexOf(s) &&
+          ((i.sources && i.sources.length) || (i.items && i.items.length))
+        )
+          return i;
+      }
       return null;
     }
-    function p(row){return stelsUaQuality(row);}
+    function p(e) {
+      var t = 0;
+      return (
+        ((e && (e.sources || e.items)) || []).forEach(function (e) {
+          ((t = Math.max(t, stelsExtractMaxQualityFromAny(e, 0, "quality") || 0)),
+            (t = Math.max(t, stelsExtractMaxQualityFromAny((e && (e.url || e.file)) || "", 0, "url") || 0)));
+        }),
+        t ? stelsQualityLabel(t) : ""
+      );
+    }
     function m(e, t) {
       var i = c(),
         a = String((e && (e.url || e.file || e.src)) || "");
@@ -16023,11 +15974,56 @@
           stelsLog("uafilms-provider-results", { source: l, count: t.length }));
       }
     }
+    function h(t) {
+      if (!r && e && e._stelsPrecheck) {
+        var i = u(t);
+        if (!i) return e.empty(l + ": джерело не знайдено");
+        var a = p(i) || "1080p";
+        (stelsLog("uafilms-provider-precheck", {
+          source: l,
+          providers: (i.sources || i.items || []).length,
+          quality: a
+        }),
+          e.append([{ title: l, quality: a, file: "https://films.aartzz.pp.ua/" }]));
+      }
+    }
     ((this.search = function (t) {
       var i = (n = t || n).movie || {},
         a = i.tmdb_id || i.id || i.imdb_id || "",
         o = c();
-      return a
+      return e && e._stelsPrecheck
+        ? o && a
+          ? void (i.name || i.number_of_seasons || i.seasons || "tv" === n.method
+              ? (function (t, i) {
+                  t.season(i, 1)
+                    .then(function (a) {
+                      if (!r && e._stelsPrecheck) {
+                        var n = (a && a.episodes) || [],
+                          o = (n[0] && (n[0].episode_number || 1)) || 1;
+                        return t.tvEpisodeProviders(i, 1, o).then(h);
+                      }
+                    })
+                    .catch(function (t) {
+                      !r && e._stelsPrecheck && e.empty(l + ": " + ((t && t.message) || "серії не знайдено"));
+                    });
+                })(o, a)
+              : (function (t, i) {
+                  var a = [];
+                  t.movieProviders(
+                    i,
+                    function (e) {
+                      e && a.push(e);
+                    },
+                    function () {
+                      h(a);
+                    },
+                    function (t) {
+                      !r && e._stelsPrecheck && e.empty(l + ": " + ((t && t.message) || "помилка зʼєднання"));
+                    }
+                  );
+                })(o, a))
+          : e.empty(l + ": немає TMDB ID")
+        : a
           ? o
             ? void (i.name || i.number_of_seasons || i.seasons || "tv" === n.method
                 ? (function (t, i) {
@@ -16069,20 +16065,19 @@
                       });
                   })(o, a)
                 : (function (t, i) {
-                    var delivered = false;
-                    stelsUaMovieStream(t, i,
-                      function (row) {
-                        if (r || delivered || !stelsUaMatches(row,s)) return;
-                        var items = f(row);
-                        if (!items.length) return;
-                        delivered = true;
-                        v(items);
+                    var a = [];
+                    t.movieProviders(
+                      i,
+                      function (e) {
+                        e && a.push(e);
                       },
                       function () {
-                        if (!r && !delivered) e.empty(l + ": джерело не знайдено");
+                        var t = u(a);
+                        if (!t) return e.empty(l + ": джерело не знайдено");
+                        v(f(t));
                       },
-                      function (err) {
-                        if (!r && !delivered) e.empty(l + ": " + ((err && err.message) || "помилка зʼєднання"));
+                      function (t) {
+                        r || e.empty(l + ": " + ((t && t.message) || "помилка зʼєднання"));
                       }
                     );
                   })(o, a))
@@ -32156,14 +32151,12 @@
         ? a + " ✓" + (o ? " " + o : "")
         : "empty" === r || "error" === r
           ? a + " ✕"
-          : "unknown" === r ? a + " ?"
           : "wait" === r
             ? a + " ⏳" + (o ? " " + o : "")
             : a;
     }
     function ae(e) {
       var t = String(e || "")
-        .replace(/\s+\?\s*$/, "")
         .replace(/\s+/g, " ")
         .trim();
       return (t = t.replace(/\s*[✅❌⏳✓✔✕✖]\s*(?:[•·-]?\s*(?:8K|4K|2K|[1-9][0-9]{2,3}p?))?\s*$/gi, "").trim())
@@ -32207,7 +32200,7 @@
                 a = (function (e) {
                   var t = stelsNormalizeSourceKey((e && e.name) || e),
                     i = V[t] && V[t].status;
-                  return "unknown" === i ? "unknown" : "ok" === i ? "ok" : "empty" === i || "error" === i ? "error" : "wait" === i ? "wait" : "";
+                  return "ok" === i ? "ok" : "empty" === i || "error" === i ? "error" : "wait" === i ? "wait" : "";
                 })(e),
                 n = (function (e) {
                   var t = stelsNormalizeSourceKey((e && e.name) || e);
@@ -32218,8 +32211,6 @@
                     ? '<span class="stels-online-source-status-icon stels-online-source-status-ok" style="color:#00d36f!important;-webkit-text-fill-color:#00d36f!important">✓</span>'
                     : "error" === e
                       ? '<span class="stels-online-source-status-icon stels-online-source-status-error" style="color:#ff3b30!important;-webkit-text-fill-color:#ff3b30!important">✕</span>'
-                      : "unknown" === e
-                        ? '<span class="stels-online-source-status-icon" style="color:#ffb300!important">?</span>'
                       : "wait" === e
                         ? '<span class="stels-online-source-status-icon stels-online-source-status-wait" style="color:#ffd400!important;-webkit-text-fill-color:#ffd400!important">⏳</span>'
                         : "";
@@ -32583,73 +32574,6 @@
         { component: r, finish: g }
       );
     }
-    var uaStop=null;
-    // One queue slot for all enabled UAFilms rows. Publish each answer before
-    // the server sends its final event, including when that event never arrives.
-    function uaCheck(group,generation,release){
-      var movie=e.movie||{},id=movie.tmdb_id||movie.id||movie.imdb_id;
-      var api=window.__STELS_UAFILMS_API__,seen={},ended=false,detach=null,started=Date.now();
-      var series=!!(movie.name||movie.number_of_seasons||movie.seasons||e.method==="tv");
-      var season=parseInt(e.season||movie.season||1,10)||1;
-      function live(){return !ended && generation===oe;}
-      function close(){
-        if(ended)return;
-        ended=true;clearTimeout(timer);
-        if(detach)detach();
-        if(uaStop===close)uaStop=null;
-      }
-      function publish(name,status,message,quality){
-        te(name,status,message,quality);
-        stelsLog("source-precheck-result",{source:name,status:status,message:message,quality:quality,verified_quality:quality,elapsed_ms:Date.now()-started});
-      }
-      function receive(row){
-        if(!live())return;
-        var changed=false;
-        group.forEach(function(source){
-          var name=source.name;
-          if(!stelsUaMatches(row,name.slice(8)))return;
-          var quality=stelsUaQuality(row);
-          if(seen[name] && W(seen[name].quality)>=W(quality))return;
-          seen[name]={quality:quality};
-          publish(name,"ok","",quality);
-          changed=true;
-        });
-        if(changed)he();
-      }
-      function complete(err){
-        if(!live())return;
-        close();
-        group.forEach(function(source){
-          if(!seen[source.name])publish(source.name,err?"unknown":"empty",err?"UAFilms: "+err:"джерело не знайдено","");
-        });
-        he();
-        release();
-      }
-      function failed(err){complete(/timeout/i.test(String(err&&err.message||err))?"timeout":"помилка запиту");}
-      var timer=setTimeout(function(){complete("timeout");},24000);
-      uaStop=close;
-      group.forEach(function(source){te(source.name,"wait","");});
-      he();
-      if(!api||!id)return complete("немає API або ID");
-      try{
-        if(!series){
-          detach=stelsUaMovieStream(api,id,receive,function(){complete("");},failed);
-          if(ended)detach();
-        }else{
-          api.season(id,season).then(function(info){
-            if(!live())return;
-            var episodes=info&&info.episodes||[],first=episodes[0]||{};
-            var episode=first.episode_number||first.number||1;
-            return api.tvEpisodeProviders(id,season,episode).then(function(rows){
-              if(!live())return;
-              if(!Array.isArray(rows))return complete("невірна відповідь");
-              rows.forEach(receive);
-              complete("");
-            });
-          }).catch(failed);
-        }
-      }catch(err){failed(err);}
-    }
     function ye() {
       var t = this;
       (clearTimeout(re),
@@ -32664,7 +32588,6 @@
                 return (
                   !(t && t.time && i - t.time < 12e5) ||
                   "wait" === t.status ||
-                  ("unknown" === t.status && i-t.time>=15000) ||
                   ("iremux" === e.name && ("empty" === t.status || "error" === t.status)) ||
                   (e.name === a && "ok" === t.status && !t.quality) ||
                   (("iptvonline" === e.name || "vkmovie" === e.name) &&
@@ -32704,16 +32627,9 @@
             }
           }
           function l() {
-            if (o === oe && se) {
+            if (o === oe) {
               if (n.length && stelsVideoHubPlaybackBusy()) { if(!s) setTimeout(l,2000); return; }
-              for (; s < 3 && n.length;) {
-                if(stelsUaCheckKey(n[0].name)){
-                  var group=n.filter(function(item){return stelsUaCheckKey(item.name);});
-                  n=n.filter(function(item){return !stelsUaCheckKey(item.name);});
-                  s++;
-                  uaCheck(group,o,function(){s--;setTimeout(l,180);});
-                }else u(n.shift());
-              }
+              for (; s < 3 && n.length;) u(n.shift());
               if (!s && !n.length) {
                 se = !1;
                 try {
@@ -32724,7 +32640,7 @@
                     silent_ms_left: Math.max(0, stelsPrecheckSilentUntil - Date.now())
                   }));
               }
-            }
+            } else se = !1;
           }
           function u(i) {
             (s++, stelsPrecheckNotyMuteOn("source-precheck:" + ((i && i.name) || "")), te(i.name, "wait", ""), he());
@@ -32743,6 +32659,9 @@
                   if (Object.prototype.hasOwnProperty.call(STELS_LUMIO_SOURCES, a)) return stelsLumioSource(i, e, a);
                   if ("uaflix" === a || "uaflix" === n || "lampaua-uaflix" === n) return new uaflix(i, e);
                   if ("uafilm" === a || "uafilm" === n) return new uafilm(i, e);
+                  if ("uafilms-ashdi" === a) return new stelsUAFilmsProvider(i, e, "ashdi", "Ashdi");
+                  if ("uafilms-tortuga" === a) return new stelsUAFilmsProvider(i, e, "tortuga", "Tortuga");
+                  if ("uafilms-zetvideo" === a) return new stelsUAFilmsProvider(i, e, "zetvideo", "ZetVideo");
                   if ("kinotron" === a || "kinotron" === n) return new kinotron(i, e);
                   if ("klonfun" === a || "lampaua-klonfun" === n)
                     return new lampauaRemoteSource(i, e, ["klonfun", "klon fun", "lme_klonfun"], "KlonFun", {
@@ -32952,7 +32871,6 @@
         }, 450)));
     }
     function be() {
-      if(uaStop)uaStop();
       (clearTimeout(re), oe++, (se = !1));
       try {
         ((stelsPrecheckSilentNoty = 0), stelsArmPrecheckNotyMute(2500));
@@ -36491,7 +36409,7 @@
       if(status.indexOf("субтитри")>=0)errors.push("CAPTIONS");
       if(status.indexOf("очікування доступних")>=0)errors.push("NOT_READY");
       var rows=[
-        "Stels 1.1.222 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
+        "Stels 1.1.221 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
         "Input "+(start.input?start.input.join("x"):"?")+" > "+(out.width?out.width+"x"+out.height:"no output"),
         "Target "+(mode.target||mode.size||0)+"p FPS "+(mode.fps||0)+" CNN "+(mode.method||mode.nn||0)+" AA "+(mode.aa||0)+" TS "+(mode.ts||0)+" Sharp "+(mode.sharp||0),
         "Render "+(stats.renderFPS||0)+" fps | Rejected "+(stats.rejected||0)+" | Pairs "+(stats.motionPairs||0),
