@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.228",
+  var STELS_ONLINE_VERSION = "1.1.229",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -2511,7 +2511,7 @@
       storage: stelsStorageSnapshot()
     };
     return (
-      "Stels_Online debug log\n\nPicture diagnostics 1.1.228:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
+      "Stels_Online debug log\n\nPicture diagnostics 1.1.229:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
       stelsSafeJson(
         (function () {
           try {
@@ -15894,6 +15894,160 @@
     try{var value=Lampa.Storage.get("stels_online_ashdi_aac_lc",true);return value===true||value===1||value==="true"||value==="1";}
     catch(ignore){return true;}
   }
+  // Ashdi VOD may return only bytes 0..524288. Assemble BEFORE the demuxer
+  // receives either progress or success. Leave HLS byte-range playlists alone.
+  function uaCompleteLoader(Base,active,quality){
+    return function AshdiLoader(config){
+      var loader=new Base(config),load=loader.load,abort=loader.abort,destroy=loader.destroy;
+      var pending=null,stopped=false,abortNotice=null;
+      function cancel(){
+        stopped=true;
+        var req=pending;pending=null;
+        if(req)try{req.abort();}catch(ignore){}
+      }
+      loader.abort=function(){
+        var notice=abortNotice;abortNotice=null;
+        cancel();
+        if(notice){notice();return;}
+        if(abort)return abort.apply(loader,arguments);
+      };
+      loader.destroy=function(){
+        abortNotice=null;cancel();
+        if(destroy)return destroy.apply(loader,arguments);
+      };
+      loader.load=function(ctx,options,callbacks){
+        if(!active()||ctx.rangeEnd>0||ctx.rangeStart>0||ctx.part||ctx.responseType!=="arraybuffer"||
+           (ctx.frag&&ctx.frag.sn==="initSegment")||!/^https?:/i.test(ctx.url))
+          return load.apply(loader,arguments);
+        var cap=524289,limit=16*1024*1024,blocked=false,streamed=false;
+        var cb=Object.assign({},callbacks),sn=ctx.frag&&ctx.frag.sn;
+        function header(net,name){
+          try{return net.getResponseHeader?net.getResponseHeader(name):net.headers.get(name);}catch(ignore){return null;}
+        }
+        function range(net){
+          var m=/^bytes\s+(\d+)-(\d+)\/(\d+|\*)/i.exec(header(net,"Content-Range")||"");
+          return m?{start:+m[1],end:+m[2],total:+m[3]||0}:null;
+        }
+        function ts(b){return b[0]===71&&b[188]===71&&b[376]===71;}
+        function partial(data,net){
+          if(!data||!data.byteLength)return false;
+          var r=range(net);
+          if(r&&r.start===0&&r.total>data.byteLength)return true;
+          return data.byteLength===cap&&(ts(new Uint8Array(data))||
+             !!(ctx.frag&&ctx.frag.encrypted)||/\.ts(?:[?#]|$)/i.test(ctx.url));
+        }
+        if(callbacks.onProgress)cb.onProgress=function(stats,c,data,net){
+          if(stopped)return;
+          if(data&&data.byteLength){
+            if(!streamed&&partial(data,net)){blocked=true;return;}
+            streamed=true;
+          }
+          return callbacks.onProgress.apply(callbacks,arguments);
+        };
+        cb.onSuccess=function(response,stats,c,net){
+          if(stopped)return;
+          if(streamed||!partial(response.data,net)){
+            if(blocked&&callbacks.onProgress)callbacks.onProgress(stats,c,response.data,net);
+            return callbacks.onSuccess.apply(callbacks,arguments);
+          }
+          var first=new Uint8Array(response.data),bytes=first,r=range(net),total=r?r.total:0;
+          var checkTS=ts(first),started=Date.now(),requests=0,retried=false,done=false;
+          var etag=header(net,"ETag"),lastCode=0;
+          function report(state){
+            stelsLog("ashdi-range",{quality:quality,sn:sn,state:state,initial:first.length,bytes:bytes.length,
+              total:total,ts:checkTS,http:net&&net.status,rangeHttp:lastCode,requests:requests,ms:Date.now()-started});
+          }
+          function fail(reason){
+            if(done||stopped)return;
+            done=true;pending=null;abortNotice=null;
+            report(reason);
+            callbacks.onError({code:lastCode>=400?lastCode:0,text:"Incomplete Ashdi fragment: "+reason},c,net,stats);
+          }
+          function finish(){
+            if(stopped||done)return;
+            if(total&&bytes.length!==total)return fail("size");
+            if(checkTS&&(bytes.length%188||bytes[bytes.length-188]!==71))return fail("ts-boundary");
+            done=true;pending=null;abortNotice=null;
+            stats.loaded=stats.total=bytes.length;
+            var elapsed=Date.now()-started;
+            if(stats.loading&&stats.loading.end)stats.loading.end+=elapsed;
+            if(stats.tload)stats.tload+=elapsed;
+            report("complete");
+            var out=Object.assign({},response,{data:bytes.buffer});
+            if(blocked&&callbacks.onProgress)callbacks.onProgress(stats,c,out.data,net);
+            if(!stopped)callbacks.onSuccess(out,stats,c,net);
+          }
+          abortNotice=function(){
+            if(done)return;
+            done=true;stats.aborted=true;
+            if(callbacks.onAbort)callbacks.onAbort(stats,c,net);
+          };
+          function equal(b,offset,len){
+            if(b.length<len)return false;
+            for(var j=0;j<len;j++)if(bytes[offset+j]!==b[j])return false;
+            return true;
+          }
+          function read(full){
+            if(done||stopped)return;
+            if(!active())return loader.abort();
+            var left=24000-(Date.now()-started);
+            if(left<=0||++requests>34||total>limit||bytes.length>=limit)return fail("limit");
+            var overlap=full?0:Math.min(512,bytes.length),offset=full?0:bytes.length-overlap;
+            var req;
+            function retry(reason){
+              if(done||stopped||pending!==req)return;
+              pending=null;
+              if(retried)return fail(reason);
+              retried=true;read(true);
+            }
+            try{
+              req=pending=new XMLHttpRequest();
+              req.open("GET",ctx.url,true);
+              req.responseType="arraybuffer";req.timeout=Math.min(9000,left);
+              if(net&&net.withCredentials)req.withCredentials=true;
+              Object.keys(ctx.headers||{}).forEach(function(k){
+                if(!/^(range|if-range)$/i.test(k))req.setRequestHeader(k,ctx.headers[k]);
+              });
+              req.setRequestHeader("Range","bytes="+offset+"-"+(total?total-1:full?limit-1:""));
+              req.onerror=function(){retry("network");};
+              req.ontimeout=function(){retry("timeout");};
+              req.onprogress=function(e){if(e.loaded>limit&&pending===req){fail("oversize");req.abort();}};
+              req.onload=function(){
+                if(done||stopped||pending!==req)return;
+                if(!active())return loader.abort();
+                lastCode=req.status;
+                if((lastCode!==206&&lastCode!==200)||!req.response)return retry("http");
+                var b=new Uint8Array(req.response),part=range(req),tag=header(req,"ETag");
+                if(etag&&tag&&etag!==tag)return fail("changed");
+                if(part){
+                  if(part.end-part.start+1!==b.length||(total&&part.total&&total!==part.total))return retry("range");
+                  total=part.total||total;
+                }
+                if(b.length>limit||total>limit)return fail("oversize");
+                if((part&&part.start===0)||(!part&&equal(b,0,bytes.length))){
+                  if(b.length<=bytes.length||!equal(b,0,bytes.length))return retry("repeated-prefix");
+                  bytes=b;
+                }else{
+                  if(full||(part&&part.start!==offset)||b.length<=overlap||!equal(b,offset,overlap))return retry("overlap");
+                  if(offset+b.length>limit)return fail("oversize");
+                  var combined=new Uint8Array(offset+b.length);
+                  combined.set(bytes);combined.set(b,offset);bytes=combined;
+                }
+                pending=null;
+                if(total?bytes.length<total:b.length===cap)return read(false);
+                finish();
+              };
+              req.send();
+            }catch(err){if(req)retry("request");else fail("xhr");}
+          }
+          report("partial");
+          read(false);
+        };
+        return load.call(loader,ctx,options,cb);
+      };
+      return loader;
+    };
+  }
   function uaHlsSession(h,url,events){
     if(h.__stelsAshdi)h.__stelsAshdi.close();
     if(!uaPlayback||Date.now()>uaPlayback.until||uaPlayback.urls.indexOf(url)<0||!h.config||!h.on||!h.off)return;
@@ -16109,7 +16263,12 @@
     }
     if(hint)tune("defaultAudioCodec","mp4a.40.2");
     var index=session.urls.indexOf(url),requested=index>0?session.labels[index-1]:"auto";
-    stelsLog("ashdi-stream-selected",{quality:requested,mode:index>0?"variant":"adaptive"});
+    var Base=h.config.fLoader||h.config.loader;
+    if(typeof Base==="function"){
+      tune("fLoader",uaCompleteLoader(Base,active,requested));
+      if(h.config.progressive)tune("progressive",false);
+    }
+    stelsLog("ashdi-stream-selected",{quality:requested,mode:index>0?"variant":"adaptive",rangeRepair:typeof Base==="function"});
     if(index===0&&"startLevel" in h.config)tune("startLevel",0);
     // Bound the amount of old video held by MSE on long VOD sessions.
     if("maxBufferLength" in h.config)tune("maxBufferLength",35);
@@ -37024,7 +37183,7 @@
       if(status.indexOf("субтитри")>=0)errors.push("CAPTIONS");
       if(status.indexOf("очікування доступних")>=0)errors.push("NOT_READY");
       var rows=[
-        "Stels 1.1.228 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
+        "Stels 1.1.229 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
         "Input "+(start.input?start.input.join("x"):"?")+" > "+(out.width?out.width+"x"+out.height:"no output"),
         "Target "+(mode.target||mode.size||0)+"p FPS "+(mode.fps||0)+" CNN "+(mode.method||mode.nn||0)+" AA "+(mode.aa||0)+" TS "+(mode.ts||0)+" Sharp "+(mode.sharp||0),
         "Render "+(stats.renderFPS||0)+" fps | Rejected "+(stats.rejected||0)+" | Pairs "+(stats.motionPairs||0),
