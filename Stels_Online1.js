@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.230",
+  var STELS_ONLINE_VERSION = "1.1.231",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -2511,7 +2511,7 @@
       storage: stelsStorageSnapshot()
     };
     return (
-      "Stels_Online debug log\n\nPicture diagnostics 1.1.230:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
+      "Stels_Online debug log\n\nPicture diagnostics 1.1.231:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
       stelsSafeJson(
         (function () {
           try {
@@ -37183,10 +37183,10 @@
       if(status.indexOf("субтитри")>=0)errors.push("CAPTIONS");
       if(status.indexOf("очікування доступних")>=0)errors.push("NOT_READY");
       var rows=[
-        "Stels 1.1.230 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
+        "Stels 1.1.231 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
         "Input "+(start.input?start.input.join("x"):"?")+" > "+(out.width?out.width+"x"+out.height:"no output"),
         "Target "+(mode.target||mode.size||0)+"p FPS "+(mode.fps||0)+" CNN "+(mode.method||mode.nn||0)+" AA "+(mode.aa||0)+" TS "+(mode.ts||0)+" Sharp "+(mode.sharp||0),
-        "Render "+(stats.renderFPS||0)+" fps | Rejected "+(stats.rejected||0)+" | Pairs "+(stats.motionPairs||0),
+        "Render "+(stats.renderFPS||0)+" fps | Rejected "+(stats.rejected||0)+" | Pairs "+(stats.motionPairs||0)+" | Generated "+(stats.intermediate||0),
         "Max texture "+(start.gl||"?")+" | rVFC "+(start.frameCallback?1:0),
         "Path "+selected+" | Tests "+(Object.keys(paths).map(function(k){return k+"="+paths[k];}).join(" ")||"-"),
         "Events "+(trail.slice(-5).join(">")||"none"),
@@ -38809,12 +38809,12 @@ return  QRCode;
       status="";
     }
     // A compositor filter can run without uploading cross-origin pixels to WebGL.
-    function filterOnly(v) {
+    function filterOnly(v,temporary) {
       if (/Tizen/i.test(ua) || !cfg.sharp || !window.CSS || !window.CSS.supports("filter","url(#stels-edges)")) return;
       var ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg");
       var f=document.createElementNS(ns,"filter"), kernel=document.createElementNS(ns,"feConvolveMatrix");
       if (!("kernelMatrix" in kernel)) return;
-      var k=cfg.sharp*.075;
+      var k=cfg.sharp*.12;
       svg.setAttribute("width","0");svg.setAttribute("height","0");
       svg.style.cssText="position:absolute;pointer-events:none";
       f.setAttribute("id","stels-edges");f.setAttribute("color-interpolation-filters","sRGB");
@@ -38825,10 +38825,12 @@ return  QRCode;
       document.body.appendChild(svg);
       v.style.filter=(current && current!=="none"?current+" ":"")+"url(#stels-edges)";
       var installed=v.style.filter;
-      active={v:v,dispose:function(){
+      var fallback={v:v,dispose:function(){
         if(v.style.filter===installed)v.style.filter=before;
         if(svg.parentNode)svg.parentNode.removeChild(svg);
       }};
+      if(temporary)return fallback;
+      active=fallback;
       status=reason.replace("Оригінал","Лише чіткість (SVG)");
     }
     function fail(s,msg) {
@@ -38837,7 +38839,7 @@ return  QRCode;
       reason=msg;report("fallback",{reason:msg});
       stop();
       status=msg;
-      if (/CORS|WebGL недоступний|можливості GPU/.test(msg)) {
+      if (cfg.sharp) {
         try {filterOnly(blocked);} catch(ignore) {}
       }
       try { stelsLog("picture-fallback",{reason:msg}); } catch(ignore) {}
@@ -39003,7 +39005,7 @@ return  QRCode;
       if (!gl) throw Error("WebGL недоступний");
       var raf=0,cb=0,dead=false,tex=[],program=gl.createProgram(),buf=gl.createBuffer();
       s.dispose=function(){
-        dead=true;releaseBitmap();
+        dead=true;releaseBitmap();clearEdges();pixelsCPU=null;
         if(stage)stage.width=0;
         if(probe)probe.width=0;
         if(programs)programs.forEach(function(pr){gl.deleteProgram(pr);});
@@ -39090,7 +39092,7 @@ return  QRCode;
         cfg.sharp?[
           "vec3 blur=.25*(at(uv+vec2(dx.x,0.))+at(uv-vec2(dx.x,0.))+at(uv+vec2(0.,dx.y))+at(uv-vec2(0.,dx.y)));",
           "float detail=dot(color-blur,vec3(.2126,.7152,.0722));",
-          "color+=clamp(detail*gain*smoothstep(.003,.018,abs(detail)),-.095,.095);"
+          "color+=clamp(detail*gain*smoothstep(.001,.009,abs(detail)),-.095,.095);"
         ].join("\n"):"",
         "gl_FragColor=vec4(color,1.);}"].join("\n"));
       gl.linkProgram(program);
@@ -39102,7 +39104,7 @@ return  QRCode;
       gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
       function uni(n){return gl.getUniformLocation(program,n);}
       var phase=uni("phase"),latest=uni("latest"),older=uni("older");
-      gl.uniform2f(uni("dx"),1/tw,1/th);gl.uniform1f(uni("gain"),cfg.sharp*.38*(1-aa*.12));
+      gl.uniform2f(uni("dx"),1/tw,1/th);gl.uniform1f(uni("gain"),cfg.sharp*.68*(1-aa*.095));
       for(var i=0;i<(cfg.fps?3:1);i++){
         tex.push(gl.createTexture());gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,tex[i]);
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
@@ -39257,6 +39259,40 @@ return  QRCode;
       // format is retired until that context is replaced. Blank frames can recover.
       var route="",excluded={},failures={},preferGPU=false,format=gl.RGBA;
       var tv=/Tizen/i.test(ua),painted=false,bitmap=null,pending=false,requestedAt=0,bitmapOff=false;
+      var edges=null,pixelsCPU=null,copyBusy=false,copyDisabled=false,copyReady=false,copySince=0,copyId=0;
+      function clearEdges(){if(edges){edges.dispose();edges=null;}}
+      function copyFrame(now,media){
+        if(copyDisabled||typeof window.VideoFrame!=="function"||v.mediaKeys||w*h>8847360)return false;
+        if(copyBusy){
+          if(performance.now()-copySince<600)return true;
+          copyId++;copyBusy=false;copyDisabled=true;report("route-failed",{path:"cpu",cause:"timeout"});return false;
+        }
+        var f,id=++copyId;
+        function failed(){
+          if(dead||id!==copyId)return;
+          copyBusy=false;copyDisabled=true;retryAt=0;
+          report("route-failed",{path:"cpu",cause:"copy"});
+        }
+        try{
+          f=new window.VideoFrame(v);
+          if(f.visibleRect&&(f.visibleRect.width!==w||f.visibleRect.height!==h))throw Error("size");
+          if(!pixelsCPU)pixelsCPU=new Uint8Array(w*h*4);
+          copyBusy=true;copySince=performance.now();
+          var task=f.copyTo(pixelsCPU,{format:"RGBA",layout:[{offset:0,stride:w*4}]});
+          task.then(function(layout){
+            f.close();
+            if(dead||id!==copyId)return;
+            copyBusy=false;
+            if(!layout||layout.length!==1||layout[0].stride!==w*4){failed();return;}
+            if(!valid()||v.readyState<2)return;
+            if(performance.now()-copySince>180){failed();return;}
+            copyReady=true;retryAt=0;
+            try{capture(now,media);if(v.paused)draw(now);}catch(err){error(err);}
+            finally{copyReady=false;}
+          },function(){f.close();failed();});
+          return true;
+        }catch(ignore){if(f)f.close();failed();return false;}
+      }
       function releaseBitmap(){
         if(bitmap && bitmap.close)bitmap.close();
         bitmap=null;
@@ -39298,6 +39334,13 @@ return  QRCode;
         gl.activeTexture(gl.TEXTURE0+3);
         gl.bindTexture(gl.TEXTURE_2D,tex[3]);
         checkGL("bind");
+        if(path==="cpu"){
+          var cpuSample=rawProbe(pixelsCPU);
+          if(cpuSample.issue)return cpuSample;
+          ensureFormat(gl.RGBA);
+          gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixelsCPU);
+          checkGL("cpu");return cpuSample;
+        }
         if(path==="canvas" || path==="rgba"){
           if(!painted){
             rgb.clearRect(0,0,w,h);
@@ -39357,9 +39400,11 @@ return  QRCode;
         preferGPU=false;
         if(preferred)order.unshift(preferred);
         if(bitmap)order.unshift("bitmap");
+        if(copyReady)order.unshift("cpu");
         var tried={},result=null;
         for(var i=0;i<order.length;i++){
           var path=order[i];
+          if(path==="cpu"&&!copyReady)continue;
           if(tried[path] || excluded[path] || ((path==="canvas" || path==="rgba") && !rgb))continue;
           tried[path]=true;
           var r;
@@ -39397,7 +39442,7 @@ return  QRCode;
           return r;
         }
         releaseBitmap();
-        if(!result || result.issue!=="black")requestBitmap();
+        if(!v.mediaKeys)requestBitmap();
         return result || {issue:"no-input",opaque:0,green:0,black:0};
       }
       function hideInvalid(now,result){
@@ -39406,10 +39451,15 @@ return  QRCode;
         bad++;rejected++;span=0;ready=false;dirty=false;lastMedia=null;
         c.style.display="none";
         status="Оригінал · "+(result.issue==="black"?"темний кадр":result.issue==="green"?"зелений кадр від декодера":"немає доступу до відеошару");
-        if(bad>=3){retryAt=now+1000;status+=" · повторна перевірка";}
+        if(bad>=3){
+          retryAt=now+350;
+          if(!edges&&cfg.sharp)try{edges=filterOnly(v,true);if(edges)report("svg-sharp",{level:cfg.sharp});}catch(ignore){}
+          status=(edges?"Лише чіткість (SVG)":"Оригінал")+" · кадри недоступні, повторна перевірка";
+        }
       }
       function capture(now,media){
         if(v.readyState<2 || v.seeking || now<retryAt)return;
+        if(!copyReady&&(route==="cpu"||bad>=2)&&!bitmap&&copyFrame(now,media))return;
         var began=performance.now(),result;
         if(route==="bitmap" && !bitmap && pending && performance.now()-requestedAt<=750)return;
         result=chooseCapture();
@@ -39470,6 +39520,7 @@ return  QRCode;
         }
         if(t>0 && t<1)generated++;
 
+        clearEdges();
         if(firstFrame){report("first-frame",{width:c.width,height:c.height});firstFrame=false;}
         if(!c.parentNode)v.parentNode.insertBefore(c,v.nextSibling);
         c.style.display="block";
