@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.234",
+  var STELS_ONLINE_VERSION = "1.1.235",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -2511,7 +2511,7 @@
       storage: stelsStorageSnapshot()
     };
     return (
-      "Stels_Online debug log\n\nPicture diagnostics 1.1.234:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
+      "Stels_Online debug log\n\nPicture diagnostics 1.1.235:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
       stelsSafeJson(
         (function () {
           try {
@@ -29388,9 +29388,119 @@
     });
   }
   function lampauaRemoteSource(component, _object, aliases, sourceTitle, remoteOptions) {
-    var network = new Lampa.Reguest(),
-      object = _object;
     remoteOptions = remoteOptions || {};
+    var vkVideo=sourceTitle==="VK Видео"&&remoteOptions.directPath==="vkmovie";
+    function vkLevels(){
+      var levels={},seen=[];
+      function add(key,val,depth){
+        if(!val||depth>3)return;
+        if(typeof val==="object"){
+          if(seen.indexOf(val)>=0)return;
+          seen.push(val);
+          var url=val.url||val.src||val.file||val.link||val.stream;
+          if(typeof url==="string")return add(val.height||val.resolution||val.label||val.quality||val.title||key,url,depth+1);
+          Object.keys(val).forEach(function(k){add(k,val[k],depth+1);});
+          return;
+        }
+        if(typeof val!=="string")return;
+        var value=val.split(/\s+or\s+/i)[0].trim();
+        if(!/^(?:https?:\/\/|\/|\.\.?\/)/i.test(value))return;
+        var label=String(key).replace(/\u200b/g,"").trim();
+        var re=/(?:^|[^0-9])((?:144|240|360|480|540|576|720|900|1080|1440|2160|4320))(?:p)?(?:$|[^0-9])/i;
+        var m=label.match(/\d{3,5}[x×](\d{3,4})/i)||label.match(re);
+        if(!m)m=value.match(/(?:[?&](?:quality|height|q)=|[_./-]|url)(144|240|360|480|540|576|720|900|1080|1440|2160|4320)p?(?:[.?&#/_-]|$)/i);
+        var h=m?+m[1]:/^4k$/i.test(label)?2160:/^2k$/i.test(label)?1440:0;
+        if(h<144||h>4320)return;
+        var link=absolute(value);
+        if(/^https?:\/\//i.test(link)&&!levels[h+"p"])levels[h+"p"]=link;
+      }
+      for(var j=0;j<arguments.length;j++){
+        var item=arguments[j];if(!item)continue;
+        ["qualitys","quality","qualities","links","sources","url","file","stream"].forEach(function(k){
+          if(item[k]&&typeof item[k]==="object")add("",item[k],0);
+        });
+      }
+      return Object.keys(levels).length?levels:false;
+    }
+    function vkMedia(url){
+      return typeof url==="string"&&(/\.(?:mp4|m3u8|webm|mkv|mpd|m4v)(?:[?#]|$)/i.test(url)||/^https?:\/\/[^/]+\/(?:api\/)?proxy\//i.test(url));
+    }
+    // Never send an unclassified playback response to Android's StringWriter.
+    function vkRequest(){
+      var net=new Lampa.Reguest();
+      if(!vkVideo)return net;
+      var current=null,timeout=15000,clear=net.clear,limit=2*1024*1024;
+      net.clear=function(){
+        if(current){var prev=current;current=null;prev.abort();}
+        if(clear)clear.call(net);
+      };
+      net.timeout=function(ms){timeout=ms;};
+      net.native=function(url,ok,fail,data,opts){
+        var req=new XMLHttpRequest();current=req;
+        function reject(reason){
+          if(req!==current)return;
+          current=null;
+          var status=req.status||0;
+          req.abort();
+          stelsLog("vkvideo-request-stop",{reason:reason,status:status});
+          if(fail)fail({status:status,statusText:reason,vkMedia:reason==="media"},reason);
+        }
+        try{
+          req.open(data?"POST":"GET",url,true);
+          req.timeout=timeout;
+          req.responseType="arraybuffer";
+          var headers=opts&&opts.headers||{};
+          Object.keys(headers).forEach(function(k){
+            if(/^x-kit-/i.test(k)&&url.indexOf(remoteHostBase()+"/")!==0)return;
+            req.setRequestHeader(k,headers[k]);
+          });
+          req.onreadystatechange=function(){
+            if(req!==current||req.readyState!==2)return;
+            var type=req.getResponseHeader("Content-Type")||"";
+            if(/^(?:video\/|audio\/(?!.*mpegurl)|application\/mp4)/i.test(type)&&!/mpegurl/i.test(type))return reject("media");
+            if(+req.getResponseHeader("Content-Length")>limit)reject("large");
+          };
+          req.onprogress=function(ev){if(ev.loaded>limit)reject("large");};
+          req.onerror=function(){reject("network");};
+          req.ontimeout=function(){reject("timeout");};
+          req.onload=function(){
+            if(req!==current)return;
+            if(req.status<200||req.status>=300||!req.response)return reject("http");
+            if(req.response.byteLength>limit)return reject("large");
+            var bytes=new Uint8Array(req.response);
+            if((bytes[4]===102&&bytes[5]===116&&bytes[6]===121&&bytes[7]===112)||(bytes[0]===71&&bytes[188]===71))return reject("media");
+            var body;
+            try{body=new TextDecoder("utf-8").decode(bytes);}catch(err){return reject("decode");}
+            current=null;ok(body,"success",req);
+          };
+          req.send(data||null);
+        }catch(err){reject("request");}
+      };
+      return net;
+    }
+    function vkResolve(row,done){
+      var map=vkLevels(row),url=row.stream||row.url||row.file;
+      if(typeof url!=="string"||!url||map&&remoteLooksLikeEndpoint({url:url})&&!vkMedia(url))url=map&&map[Object.keys(map)[0]];
+      if(!map&&typeof url==="string"&&/\.(?:mp4|webm|mkv|m4v)(?:[?#]|$)/i.test(url)){
+        map=vkLevels({sources:[{url:absolute(url),quality:row.quality,height:row.height}]});
+      }
+      if(!url)return done(false,{});
+      var item=Object.assign({},row,{url:absolute(url),quality:map,qualitys:map,method:"play"});
+      function complete(){
+        stelsLog("vkvideo-levels",{levels:Object.keys(item.quality||{})});
+        done(item,item);
+      }
+      if(!/\.m3u8(?:[?#]|$)/i.test(item.url)||map&&Object.keys(map).length>1)return complete();
+      var probe=vkRequest();probe.timeout(3500);
+      probe.native(item.url,function(body){
+        var parsed=uaParseMaster(body,item.url);
+        if(parsed.map)item.quality=item.qualitys=parsed.map;
+        complete();
+      },complete);
+    }
+    var network = vkRequest(),
+      object = _object;
+
     var host = remoteOptions.host || "http://lampaua.mooo.com/";
     host && "/" !== host.slice(-1) && (host += "/");
     var select_title = "",
@@ -29447,7 +29557,7 @@
       if (old && old.q) return done(old.q);
       if (old && old.wait) { old.wait.push(done); return; }
       if (old && Date.now() - old.time < 15000) return done(0);
-      var state = remoteManifestCache[key] = { wait: [done] }, request = new Lampa.Reguest(), finished = false;
+      var state = remoteManifestCache[key] = { wait: [done] }, request = vkRequest(), finished = false;
       function finish(q) {
         if (finished) return; finished = true; clearTimeout(timer);
         var wait = state.wait; state.wait = null; state.q = q || 0; state.time = Date.now();
@@ -29574,7 +29684,7 @@
             };
             Lampa.Platform.is("android") || Lampa.Platform.is("tizen")
               ? n(!0)
-              : new Lampa.Reguest().silent(
+              : vkRequest().silent(
                   t.indexOf(location.host) >= 0 ? "https://github.com/" : t + "/cors/check",
                   function () {
                     n(!0);
@@ -29615,7 +29725,7 @@
             startConnection && !handled && ((handled = !0), startConnection());
           }),
             client.on("RchClient", function (rchId, url, data, headers, returnHeaders) {
-              var net = new Lampa.Reguest();
+              var net = vkRequest();
               function sendResult(e, t) {
                 $.ajax({
                   url: base + "/rch/" + e + "?id=" + rchId,
@@ -30069,7 +30179,7 @@
           account(e),
           parse,
           function (t, i) {
-            var a = network.errorDecode ? network.errorDecode(t, i) : "LampUA request error";
+            var a = vkVideo ? "VK Видео · "+(i||"помилка запиту") : network.errorDecode ? network.errorDecode(t, i) : "LampUA request error";
             (stelsLog("lampaua-request-fail", { source: sourceTitle, url: e, error: a, status: t && t.status }),
               component.empty(a));
           },
@@ -30252,6 +30362,14 @@
       return ((t.url = lampauaNormalizeMirageUrl(t.url || "")), lampauaEnrichQualityFromTitle(t));
     }
     function getFileUrl(e, t) {
+      if(vkVideo&&e){
+        var levels=vkLevels(e);
+        if(vkMedia(e.url)||vkMedia(e.stream)||levels&&e.method!=="call"&&!remoteLooksLikeEndpoint(e))return vkResolve(e,t);
+        return getFileUrlRaw(e,function(row,extra){
+          if(!row)return t(false,extra);
+          vkResolve(Object.assign({},row,{qualitys:vkLevels(row,extra,e)}),t);
+        });
+      }
       if (!remoteQualityFix()) return getFileUrlRaw(e, t);
       var epoch = lumioEpoch;
       getFileUrlRaw(e, function(data, extra) {
@@ -30271,12 +30389,13 @@
     }
     function getFileUrlRaw(e, t) {
       if (!e) return t(!1, {});
-      var epoch = lumioEpoch, fileNetwork = remoteQualityFix() ? new Lampa.Reguest() : network;
+      var epoch = lumioEpoch, fileNetwork = remoteQualityFix() ? vkRequest() : network;
       if (lumioKey) {
         var callback = t;
         t = function(a, b) { if (epoch === lumioEpoch) callback(a, b); };
         if (lumioKey === "kinoman" && component && component._stelsPrecheck) return t(!1, {});
       }
+      if(vkVideo&&(vkMedia(e.url)||vkMedia(e.stream)))return t(e,e);
       var i = remoteLooksLikeEndpoint(e);
       if ("call" != e.method && !i && ("play" == e.method || isRealStreamValue(e.stream) || isPlayableUrl(e.url)))
         return (
@@ -30346,6 +30465,10 @@
           account(absolute(e.url)),
           function (a) {
             if (lumioKey && epoch !== lumioEpoch) return;
+            if(vkVideo&&typeof a==="string"&&/^\s*#EXTM3U/.test(a)){
+              var playlist={url:absolute(e.url),quality:uaParseMaster(a,absolute(e.url)).map};
+              return t(playlist,playlist);
+            }
             if (remoteQualityFix() && typeof a === "string" && /^\s*#EXTM3U(?:\s|$)/i.test(a)) {
               var direct = {method:"play",url:absolute(e.url),headers:e.headers || addHeaders(absolute(e.url)),_stels_detected_quality:remoteParseManifest(a)};
               return t(direct,direct);
@@ -30396,7 +30519,7 @@
                 }),
                 remoteRchRun(a, function (i) {
                   if (!1 === i) return t(!1, {});
-                  var a = new Lampa.Reguest();
+                  var a = vkRequest();
                   (a.timeout(2e4),
                     a.native(
                       account(absolute(e.url)),
@@ -30467,6 +30590,8 @@
             t(a, a || {});
           },
           function (a, n) {
+            if(vkVideo&&a&&(a.vkMedia||a.statusText==="large"||a.statusText==="network"&&e.method==="play"))return t({url:absolute(e.url)},e);
+            if(vkVideo)return t(false,{});
             var r = fileNetwork.errorDecode ? fileNetwork.errorDecode(a, n) : "LampUA getFile request error";
             if (
               (stelsLog("lampaua-getfile-fail", {
@@ -30505,7 +30630,7 @@
         e.qualitys ||
         e.quality ||
         !1;
-      a = normalizeQualityMap(a);
+      a = vkVideo?vkLevels(t,i,e):normalizeQualityMap(a);
       if (remoteQualityFix() && a && typeof a === "object") {
         var cleanMap = {};
         Object.keys(a).forEach(function(k) { var value = remoteQualityNumber(k); cleanMap[value ? stelsQualityLabel(value) : k] = a[k]; });
@@ -30542,6 +30667,7 @@
         thumbnail: e.thumbnail
       };
       return (
+        vkVideo && a && (o._stels_keep_quality=true),
         lumioKey === "videohub" && (o._stels_play_source = "videohub"),
         remoteQualityFix() && (o._stels_detected_quality = q ? stelsQualityLabel(q) : ""),
         norm(sourceTitle) === "veoveo" && (o._stels_native_audio = {quality:stelsQualityLabel(q),episodes:remoteSeasonEpisodes(current_videos,e.season || lampauaExtractSeasonFromUrl(e.url)),source:"VeoVeo"}),
@@ -30824,7 +30950,7 @@
     }
     function lampauaRequestUrlItems(e, t, i) {
       if (!e) return i([]);
-      var a = new Lampa.Reguest();
+      var a = vkRequest();
       (a.timeout(15e3),
         a.native(
           account(absolute(e)),
@@ -30861,7 +30987,7 @@
     }
     function lampauaRequestVoiceItems(e, t) {
       if (!e || !e.url) return t([]);
-      var i = new Lampa.Reguest();
+      var i = vkRequest();
       (i.timeout(15e3),
         i.native(
           account(absolute(e.url)),
@@ -31222,6 +31348,11 @@
       var t = Lampa.Storage.cache("online_view", 5e3, []),
         i = component.getLastEpisode(current_videos);
       (current_videos.forEach(function (e, a) {
+        if(vkVideo){
+          var vkMap=vkLevels(e);
+          if(vkMap)e.qualitys=e.quality=vkMap;
+          else if(typeof e.quality==="object")e.quality="";
+        }
         (lampauaEnrichQualityFromTitle(e),
           e.quality &&
             "object" == typeof e.quality &&
@@ -37183,7 +37314,7 @@
       if(status.indexOf("субтитри")>=0)errors.push("CAPTIONS");
       if(status.indexOf("очікування доступних")>=0)errors.push("NOT_READY");
       var rows=[
-        "Stels 1.1.234 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
+        "Stels 1.1.235 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
         "Input "+(start.input?start.input.join("x"):"?")+" > "+(out.width?out.width+"x"+out.height:"no output"),
         "Target "+(mode.target||mode.size||0)+"p FPS "+(mode.fps||0)+" CNN "+(mode.method||mode.nn||0)+" AA "+(mode.aa||0)+" TS "+(mode.ts||0)+" Sharp "+(mode.sharp||0),
         "Render "+(stats.renderFPS||0)+" fps / "+(stats.actualTarget||mode.fps||0)+" | Rejected "+(stats.rejected||0)+" | Pairs "+(stats.motionPairs||0)+" | Generated "+(stats.intermediate||0),
