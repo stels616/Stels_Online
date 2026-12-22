@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.229",
+  var STELS_ONLINE_VERSION = "1.1.230",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -2511,7 +2511,7 @@
       storage: stelsStorageSnapshot()
     };
     return (
-      "Stels_Online debug log\n\nPicture diagnostics 1.1.229:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
+      "Stels_Online debug log\n\nPicture diagnostics 1.1.230:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
       stelsSafeJson(
         (function () {
           try {
@@ -37183,7 +37183,7 @@
       if(status.indexOf("субтитри")>=0)errors.push("CAPTIONS");
       if(status.indexOf("очікування доступних")>=0)errors.push("NOT_READY");
       var rows=[
-        "Stels 1.1.229 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
+        "Stels 1.1.230 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
         "Input "+(start.input?start.input.join("x"):"?")+" > "+(out.width?out.width+"x"+out.height:"no output"),
         "Target "+(mode.target||mode.size||0)+"p FPS "+(mode.fps||0)+" CNN "+(mode.method||mode.nn||0)+" AA "+(mode.aa||0)+" TS "+(mode.ts||0)+" Sharp "+(mode.sharp||0),
         "Render "+(stats.renderFPS||0)+" fps | Rejected "+(stats.rejected||0)+" | Pairs "+(stats.motionPairs||0),
@@ -38942,8 +38942,22 @@ return  QRCode;
           var j=Math.max(0,Math.min(cols-1,Math.round(x+ax[n]/4)))+
                 cols*Math.max(0,Math.min(rows-1,Math.round(y+ay[n]/4)));
           var err=Math.abs(ax[n]+bx[j])+Math.abs(ay[n]+by[j]);
-          var trust=Math.max(0,1-costs[n]/32)*Math.max(0,1-err/3);
-          out[n*4]=128+Math.round(ax[n]*8);out[n*4+1]=128+Math.round(ay[n]*8);
+          // Reject isolated matches and average only neighbours moving together.
+          var sx=ax[n]*2,sy=ay[n]*2,weight=2,available=0;
+          for(var yy=Math.max(0,y-1);yy<=Math.min(rows-1,y+1);yy++){
+            for(var xx=Math.max(0,x-1);xx<=Math.min(cols-1,x+1);xx++){
+              var k=yy*cols+xx;
+              if(k===n)continue;
+              available++;
+              var du=ax[k]-ax[n],dv=ay[k]-ay[n];
+              var vote=Math.max(0,1-(du*du+dv*dv)/3.24)*Math.max(0,1-costs[k]/28);
+              sx+=ax[k]*vote;sy+=ay[k]*vote;weight+=vote;
+            }
+          }
+          var support=Math.min(1,(weight-2)/Math.max(1,available*.42));
+          var trust=Math.max(0,1-costs[n]/26)*Math.max(0,1-err/2.5)*support;
+          out[n*4]=128+Math.round(sx/weight*8*trust);
+          out[n*4+1]=128+Math.round(sy/weight*8*trust);
           out[n*4+2]=Math.round(trust*255);out[n*4+3]=255;
           sum+=costs[n];
         }
@@ -39043,14 +39057,16 @@ return  QRCode;
         cfg.fps?[
           "if(phase<1.){",
           "vec3 m=texture2D(flowMap,uv).rgb;",
-          "vec2 d=(m.rg*255.-128.)*grid;",
-          "m=texture2D(flowMap,uv-phase*d).rgb;",
-          "d=(m.rg*255.-128.)*grid;",
-          "vec3 diff=abs(texture2D(older,uv-phase*d).rgb-texture2D(latest,uv+(1.-phase)*d).rgb);",
+          "vec2 d=(m.rg*255.-128.)*grid/max(m.b,.25);",
+          "vec3 projected=texture2D(flowMap,uv-phase*d).rgb;",
+          "vec2 refined=(projected.rg*255.-128.)*grid/max(projected.b,.25);",
+          "float consistency=1.-smoothstep(5.,24.,length((d-refined)/grid));",
+          "float confidence=smoothstep(.24,.68,min(m.b,projected.b))*consistency;",
+          "shift=mix(d,refined,.5)*confidence;",
+          "vec3 diff=abs(texture2D(older,uv-phase*shift).rgb-texture2D(latest,uv+(1.-phase)*shift).rgb);",
           "float residual=max(diff.r,max(diff.g,diff.b));",
-          // A wrong correspondence must never crossfade two separate outlines.
-          "if(m.b>.34 && residual<.115){shift=d;blend=phase;}",
-          "else{blend=step(.5,phase);}",
+          "float agree=1.-smoothstep(.025,.105,residual);",
+          "blend=mix(step(.5,phase),phase,agree*confidence);",
           "}"
         ].join("\n"):"",
         "vec3 color=at(uv);",
@@ -39104,13 +39120,11 @@ return  QRCode;
       var probeCtx=probe.getContext("2d",{willReadFrequently:true});
       if(!probeCtx)throw Error("Canvas 2D недоступний");
       var flow=cfg.fps?motionGrid(W,H):null,gray=new Uint8Array(W*H),prior=new Uint8Array(W*H);
-      var smoothDuration=0,missed=0,triedDirect=false;
+      var smoothDuration=0,missed=0,triedDirect=false,phaseStart=0,period=0,latePairs=0,slowRenderWindows=0;
       var ready=false,bad=0,rejected=0,cuts=0,pairs=0,generated=0,firstFrame=true;
       if(flow){
         gl.activeTexture(gl.TEXTURE0+2);
-        // Filtering vectors across foreground/background boundaries creates false motion.
-        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
-        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+        // LINEAR filtering of confidence-weighted vectors avoids cell seams.
         gl.uniform1i(uni("flowMap"),2);gl.uniform2f(uni("grid"),1/(8*W),1/(8*H));
         gl.activeTexture(gl.TEXTURE0+2);
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,W/4,H/4,0,gl.RGBA,gl.UNSIGNED_BYTE,flow.data);
@@ -39408,7 +39422,14 @@ return  QRCode;
           smoothDuration=smoothDuration?smoothDuration*.78+delta*.22:delta;
           delta=smoothDuration;
         }
-        var match=ready && cfg.fps && delta>1000/fps+1 && delta<130 && now-stamp<160 && !v.paused;
+        var continuous=ready && delta>0 && delta<95 && now-stamp<120 && !v.paused;
+        if(continuous && period && delta>period*1.55){latePairs++;continuous=false;}
+        if(!continuous)period=0;
+        else period=period?period*.85+delta*.15:delta;
+        // Anchor each pair to media time, suppress display-refresh rounding jitter.
+        var predicted=phaseStart+delta;
+        phaseStart=continuous && nativeFrames && Math.abs(now-predicted)<13?predicted+.18*(now-predicted):now;
+        var match=continuous && cfg.fps && delta>1000/fps+1;
         span=0;
         if(match && sum/total<48 && flow.estimate(prior,gray)<24){
           span=delta;pairs++;
@@ -39434,7 +39455,7 @@ return  QRCode;
       function draw(now){
         if(!ready)return;
         if(!lastAlign || now-lastAlign>250){align();lastAlign=now;}
-        var t=span && !v.paused?Math.min(1,Math.max(0,(now-stamp)/span)):1;
+        var t=span && !v.paused?Math.min(1,Math.max(0,(now-phaseStart)/span)):1;
         gl.uniform1f(phase,t);
         gl.drawArrays(gl.TRIANGLES,0,3);
         checkGL("показ кадру");
@@ -39457,10 +39478,11 @@ return  QRCode;
         count++;
         if(now-start>=1500){
           rate=Math.round(count*1000/(now-start));
-          report("stats",{renderFPS:rate,motionPairs:pairs,intermediate:generated,skippedPairs:cuts,rejected:rejected});
-          if(!/Tizen/i.test(ua) && fps===60 && rate<42 && pairs>10){
+          report("stats",{renderFPS:rate,motionPairs:pairs,latePairs:latePairs,intermediate:generated,skippedPairs:cuts,rejected:rejected});
+          if(!/Tizen/i.test(ua) && fps===60 && rate<42 && pairs>10 && slowRenderWindows>=1){
             fps=30;due=0;report("adapt",{fps:30,reason:"render-rate"});
           }
+          slowRenderWindows=rate<42?slowRenderWindows+1:0;
           slow=rate<14 && !v.paused && v.readyState>=3?slow+1:0;
           if(slow>=2)throw Error("низька швидкість обробки");
           count=0;start=now;
