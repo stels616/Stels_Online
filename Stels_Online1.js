@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.233",
+  var STELS_ONLINE_VERSION = "1.1.234",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -2511,7 +2511,7 @@
       storage: stelsStorageSnapshot()
     };
     return (
-      "Stels_Online debug log\n\nPicture diagnostics 1.1.233:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
+      "Stels_Online debug log\n\nPicture diagnostics 1.1.234:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
       stelsSafeJson(
         (function () {
           try {
@@ -37183,7 +37183,7 @@
       if(status.indexOf("субтитри")>=0)errors.push("CAPTIONS");
       if(status.indexOf("очікування доступних")>=0)errors.push("NOT_READY");
       var rows=[
-        "Stels 1.1.233 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
+        "Stels 1.1.234 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
         "Input "+(start.input?start.input.join("x"):"?")+" > "+(out.width?out.width+"x"+out.height:"no output"),
         "Target "+(mode.target||mode.size||0)+"p FPS "+(mode.fps||0)+" CNN "+(mode.method||mode.nn||0)+" AA "+(mode.aa||0)+" TS "+(mode.ts||0)+" Sharp "+(mode.sharp||0),
         "Render "+(stats.renderFPS||0)+" fps / "+(stats.actualTarget||mode.fps||0)+" | Rejected "+(stats.rejected||0)+" | Pairs "+(stats.motionPairs||0)+" | Generated "+(stats.intermediate||0),
@@ -37195,7 +37195,7 @@
       if(active&&active.live){
         var live=active.live();
         rows[3]="Render "+live.rate+" / "+live.fps+" | Rejected "+live.rejected+" | Pairs "+live.pairs+" | Generated "+live.generated;
-        rows.push("Live "+live.path+" | Decoded "+live.decoded+" | Callbacks "+live.callbacks+" | Track "+live.track);
+        rows.push("Live "+live.path+" | GPU pairs "+live.gpuPairs+" | Decoded "+live.decoded+" | Callbacks "+live.callbacks+" | Track "+live.track);
       }
       return rows;
     }
@@ -39073,7 +39073,7 @@ return  QRCode;
         "void main(){shift=vec2(0.);blend=1.;",
         cfg.fps?[
           "if(phase<1.){",
-          "vec3 m=texture2D(flowMap,uv).rgb;",
+          "vec4 field=texture2D(flowMap,uv);vec3 m=field.rgb;",
           "vec2 d=(m.rg*255.-128.)*grid/max(m.b,.25);",
           "vec3 projected=texture2D(flowMap,uv-phase*d).rgb;",
           "vec2 refined=(projected.rg*255.-128.)*grid/max(projected.b,.25);",
@@ -39083,7 +39083,7 @@ return  QRCode;
           "vec3 diff=abs(texture2D(older,uv-phase*shift).rgb-texture2D(latest,uv+(1.-phase)*shift).rgb);",
           "float residual=max(diff.r,max(diff.g,diff.b));",
           "float agree=1.-smoothstep(.025,.105,residual);",
-          "blend=mix(smoothstep(.24,.76,phase),phase,max(agree,confidence*.72));",
+          "blend=mix(step(.5,phase),mix(smoothstep(.18,.82,phase),phase,max(agree,confidence*.72)),field.a);",
           "}"
         ].join("\n"):"",
         "vec3 color=at(uv);",
@@ -39237,6 +39237,31 @@ return  QRCode;
       }
       var copy=makePass(false),restore=cfg.ts||useNN||(!aa&&cfg.sharp)?makePass(useNN,false,!!cfg.ts,!aa&&cfg.sharp):copy;
       var resolve=aa?makePass(false,true,false,cfg.sharp):null;
+      // Match decoded textures in a small offscreen framebuffer. No CPU motion readback.
+      var gpu=null,gpuPairs=0,gpuLastProbe=-5000;
+      if(cfg.fps)try{
+        var motion=gl.createProgram();programs.push(motion);
+        gl.bindAttribLocation(motion,loc,"pos");
+        shader(gl.VERTEX_SHADER,"attribute vec2 pos; varying vec2 uv;void main(){uv=pos*.5+.5;gl_Position=vec4(pos,0.,1.);}",motion);
+        shader(gl.FRAGMENT_SHADER,[
+          "#ifdef GL_FRAGMENT_PRECISION_HIGH","precision highp float;","#else","precision mediump float;","#endif",
+          "uniform sampler2D prevFrame,nextFrame; uniform vec2 cell; varying vec2 uv;",
+          "const vec3 lum=vec3(.299,.587,.114);",
+          "vec4 patch(sampler2D img,vec2 p){vec2 a=cell*.65,b=vec2(a.x,-a.y);",
+          "return vec4(dot(texture2D(img,p-a).rgb,lum),dot(texture2D(img,p+a).rgb,lum),dot(texture2D(img,p-b).rgb,lum),dot(texture2D(img,p+b).rgb,lum));}",
+          "vec4 refBlock;float cost(vec2 d){return dot(abs(refBlock-patch(nextFrame,uv+d*cell)),vec4(.25))+.002*length(d);}",
+          "void main(){refBlock=patch(prevFrame,uv);vec2 best=vec2(0.);float initial=cost(best),err=initial;",
+          "if(initial>.008){float stride=2.;for(int pass=0;pass<4;pass++){vec2 base=best;",
+          "for(int i=-1;i<=1;i++){for(int j=-1;j<=1;j++){if(i!=0||j!=0){",
+          "vec2 d=base+vec2(float(i),float(j))*stride;float e=cost(d);if(e<err){best=d;err=e;}}}}stride*=.5;}}",
+          "float trust=(1.-smoothstep(.018,.105,err))*smoothstep(.002,.024,initial-err);",
+          "gl_FragColor=vec4((128.+best*8.*trust)/255.,trust,1.-smoothstep(.09,.28,err));}"
+        ].join("\n"),motion);
+        gl.linkProgram(motion);
+        if(!gl.getProgramParameter(motion,gl.LINK_STATUS))throw Error("motion");
+        gl.useProgram(motion);gl.uniform2f(gl.getUniformLocation(motion,"cell"),1/W,1/H);
+        gpu={program:motion,prev:gl.getUniformLocation(motion,"prevFrame"),next:gl.getUniformLocation(motion,"nextFrame")};
+      }catch(ignore){gpu=null;report("motion-fallback",{path:"cpu"});}
       gl.useProgram(program);checkGL("setup");
       function targetBuffer(unit,width,height,pr){
         gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
@@ -39285,7 +39310,7 @@ return  QRCode;
         var decoded=v.webkitDecodedFrameCount;
         try{if(v.getVideoPlaybackQuality)decoded=v.getVideoPlaybackQuality().totalVideoFrames;}catch(ignore){}
         return {decoded:decoded==null?"?":decoded,callbacks:callbacksSeen,track:trackState,rate:ready?rate:0,
-          path:ready?route:edges?"svg":"original",fps:fps,rejected:rejected,pairs:pairs,generated:generated};
+          path:ready?route:edges?"svg":"original",gpuPairs:gpuPairs,fps:fps,rejected:rejected,pairs:pairs,generated:generated};
       };
       function stopTrack(){
         var old=reader;reader=null;
@@ -39412,7 +39437,10 @@ return  QRCode;
         }
         if(path==="direct"){
           // Only the motion grid crosses to JS. Upload the video without a full-size 2D staging canvas.
-          var tiny=inspect(v,true,false);
+          var tiny={sum:0};
+          if(!gpu||!ready||route!=="direct"||performance.now()-gpuLastProbe>1500){
+            tiny=inspect(v,true,false);gpuLastProbe=performance.now();
+          }
           if(tiny.issue)return tiny;
           gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,v);
           checkGL(path);format=gl.RGBA;
@@ -39558,7 +39586,7 @@ return  QRCode;
         if(bad){report("recovered",{after:bad});firstFrame=true;start=0;count=0;}
         bad=0;retryAt=0;
         var total=W*H,sum=result.sum,delta=(media-lastMedia)*1000/(v.playbackRate||1);
-        if(!nativeFrames && ready && !sum && !v.paused && delta<150)return;
+        if(!nativeFrames && ready && !sum && !(gpu&&route==="direct") && !v.paused && delta<150)return;
         if(!nativeFrames && delta>12 && delta<90){
           smoothDuration=smoothDuration?smoothDuration*.78+delta*.22:delta;
           delta=smoothDuration;
@@ -39572,7 +39600,9 @@ return  QRCode;
         phaseStart=continuous && nativeFrames && Math.abs(now-predicted)<24?predicted+.12*(now-predicted):now;
         var match=continuous && cfg.fps && delta>1000/fps+1;
         span=0;
-        if(match && sum/total<48 && flow.estimate(prior,gray)<24){
+        var useGPU=!!(gpu&&route==="direct"&&match);
+        if(useGPU){span=delta;pairs++;}
+        else if(match && sum/total<48 && flow.estimate(prior,gray)<24){
           span=delta;pairs++;
           gl.activeTexture(gl.TEXTURE0+2);
           gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,W/4,H/4,gl.RGBA,gl.UNSIGNED_BYTE,flow.data);
@@ -39588,6 +39618,12 @@ return  QRCode;
         }else targetBuffer(aa?4:idx,tw,th,restore);
         checkGL("реконструкція");
         if(aa){targetBuffer(idx,tw,th,resolve);checkGL("згладжування");}
+        if(useGPU){
+          gl.useProgram(gpu.program);
+          gl.uniform1i(gpu.prev,1-idx);gl.uniform1i(gpu.next,idx);
+          targetBuffer(2,W/4,H/4,gpu.program);
+          gpuPairs++;
+        }
         screen();
         checkGL("буфер екрана");
         gl.uniform1i(latest,idx);gl.uniform1i(older,1-idx);
@@ -39602,7 +39638,7 @@ return  QRCode;
         if(!ready)return;
         if(!lastAlign || now-lastAlign>250){align();lastAlign=now;}
         var sampleTime=now;
-        if(span&&due&&Math.abs(now-due)<1000/fps*.55)sampleTime=due;
+        if(span&&fps===30&&due&&Math.abs(now-due)<9)sampleTime=due;
         var t=span && !v.paused?Math.min(1,Math.max(0,(sampleTime-phaseStart)/span)):1;
         gl.uniform1f(phase,t);
         gl.drawArrays(gl.TRIANGLES,0,3);
@@ -39629,7 +39665,7 @@ return  QRCode;
         count++;
         if(now-start>=1500){
           rate=Math.round(count*1000/(now-start));
-          report("stats",{renderFPS:rate,actualTarget:fps,sharp:cfg.sharp,motionPairs:pairs,latePairs:latePairs,intermediate:generated,skippedPairs:cuts,rejected:rejected});
+          report("stats",{renderFPS:rate,actualTarget:fps,sharp:cfg.sharp,motionPairs:pairs,gpuPairs:gpuPairs,latePairs:latePairs,intermediate:generated,skippedPairs:cuts,rejected:rejected});
           if(!/Tizen/i.test(ua) && fps===60 && rate<42 && pairs>10 && slowRenderWindows>=1){
             fps=30;due=0;report("adapt",{fps:30,reason:"render-rate"});
           }
@@ -39670,7 +39706,7 @@ return  QRCode;
           }
           if(v.paused && (dirty || !wasPaused)){span=0;draw(now);start=0;count=0;slow=0;}
           else if(!v.paused && wasPaused){start=0;count=0;due=0;}
-          else if(!v.paused && (!span || now>=due-(fps===60?3:1.5))){
+          else if(!v.paused && (!span || (fps===60?now-lastDraw>=12:now>=due-2))){
             if(dirty)draw(now);
             if(span){
               var step=1000/fps;
