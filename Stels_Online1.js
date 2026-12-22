@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var STELS_ONLINE_VERSION = "1.1.232",
+  var STELS_ONLINE_VERSION = "1.1.233",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -2511,7 +2511,7 @@
       storage: stelsStorageSnapshot()
     };
     return (
-      "Stels_Online debug log\n\nPicture diagnostics 1.1.232:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
+      "Stels_Online debug log\n\nPicture diagnostics 1.1.233:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
       stelsSafeJson(
         (function () {
           try {
@@ -37183,7 +37183,7 @@
       if(status.indexOf("субтитри")>=0)errors.push("CAPTIONS");
       if(status.indexOf("очікування доступних")>=0)errors.push("NOT_READY");
       var rows=[
-        "Stels 1.1.232 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
+        "Stels 1.1.233 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
         "Input "+(start.input?start.input.join("x"):"?")+" > "+(out.width?out.width+"x"+out.height:"no output"),
         "Target "+(mode.target||mode.size||0)+"p FPS "+(mode.fps||0)+" CNN "+(mode.method||mode.nn||0)+" AA "+(mode.aa||0)+" TS "+(mode.ts||0)+" Sharp "+(mode.sharp||0),
         "Render "+(stats.renderFPS||0)+" fps / "+(stats.actualTarget||mode.fps||0)+" | Rejected "+(stats.rejected||0)+" | Pairs "+(stats.motionPairs||0)+" | Generated "+(stats.intermediate||0),
@@ -37192,6 +37192,11 @@
         "Events "+(trail.slice(-5).join(">")||"none"),
         "Errors "+(errors.slice(-3).join(" / ")||"none")
       ];
+      if(active&&active.live){
+        var live=active.live();
+        rows[3]="Render "+live.rate+" / "+live.fps+" | Rejected "+live.rejected+" | Pairs "+live.pairs+" | Generated "+live.generated;
+        rows.push("Live "+live.path+" | Decoded "+live.decoded+" | Callbacks "+live.callbacks+" | Track "+live.track);
+      }
       return rows;
     }
     function pictureQR(payload){
@@ -38700,7 +38705,7 @@ return  QRCode;
       var g=canvas.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,canvas.width,canvas.height);
       g.fillStyle="#000";
       for(var y=0;y<n;y++)for(var x=0;x<n;x++)if(qr.isDark(y,x))g.fillRect((x+4)*unit,(y+4)*unit,unit,unit);
-      canvas.style.cssText="width:35vh;height:35vh;max-width:42vw;flex-shrink:0;image-rendering:pixelated";
+      canvas.style.cssText="width:35vh;height:auto;max-width:42vw;flex-shrink:0;image-rendering:pixelated";
       return canvas;
     }
     function showPictureReport(back){
@@ -38747,9 +38752,19 @@ return  QRCode;
       open(function(){ Lampa.Controller.toggle(ctl); });
     }
     function video() {
-      var v = document.querySelector("video.player-video__video,.player-video video,.player video");
-      if (!v) try { v = Lampa.PlayerVideo.video(); v = v && (v[0] || v); } catch(ignore) {}
-      return v && v.tagName==="VIDEO" && document.body.contains(v) ? v : null;
+      var selector="video.player-video__video,.player-video video,.player video",api=null;
+      try {api=Lampa.PlayerVideo.video();api=api&&(api[0]||api);}catch(ignore){}
+      var list=document.querySelectorAll?Array.prototype.slice.call(document.querySelectorAll(selector)):[document.querySelector(selector)];
+      if(api&&list.indexOf(api)<0)list.push(api);
+      var best=null,score=-1;
+      list.forEach(function(el){
+        if(!el||el.tagName!=="VIDEO"||!document.body.contains(el))return;
+        var visible=!!(el.offsetWidth&&el.offsetHeight);
+        try{var style=getComputedStyle(el);visible=visible&&style.visibility!=="hidden"&&style.display!=="none"&&style.opacity!=="0";}catch(ignore){}
+        var rank=(!el.ended&&el.readyState>=2&&el.videoWidth?32:0)+(!el.paused&&!el.ended?16:0)+(visible?8:0)+(api===el?4:0)+(active&&active.v===el?1:0);
+        if(rank>score){score=rank;best=el;}
+      });
+      return best;
     }
     Lampa.Settings.listener.follow("open",function(e) {
       if (!e.body || !/^(stels_online|player|player_settings)$/.test(e.name)) return;
@@ -39005,7 +39020,7 @@ return  QRCode;
       if (!gl) throw Error("WebGL недоступний");
       var raf=0,cb=0,dead=false,tex=[],program=gl.createProgram(),buf=gl.createBuffer();
       s.dispose=function(){
-        dead=true;releaseBitmap();clearEdges();pixelsCPU=null;
+        dead=true;stopTrack();releaseBitmap();clearEdges();pixelsCPU=null;
         if(stage)stage.width=0;
         if(probe)probe.width=0;
         if(programs)programs.forEach(function(pr){gl.deleteProgram(pr);});
@@ -39265,6 +39280,56 @@ return  QRCode;
       var route="",excluded={},failures={},preferGPU=false,format=gl.RGBA;
       var tv=/Tizen/i.test(ua),painted=false,bitmap=null,pending=false,requestedAt=0,bitmapOff=false;
       var edges=null,pixelsCPU=null,copyBusy=false,copyDisabled=false,copyReady=false,copySince=0,copyId=0;
+      var trackProbeAt=0,reader=null,stream=null,trackFrame=null,trackState="idle",trackTime=0,trackStart=0,callbacksSeen=0;
+      s.live=function(){
+        var decoded=v.webkitDecodedFrameCount;
+        try{if(v.getVideoPlaybackQuality)decoded=v.getVideoPlaybackQuality().totalVideoFrames;}catch(ignore){}
+        return {decoded:decoded==null?"?":decoded,callbacks:callbacksSeen,track:trackState,rate:ready?rate:0,
+          path:ready?route:edges?"svg":"original",fps:fps,rejected:rejected,pairs:pairs,generated:generated};
+      };
+      function stopTrack(){
+        var old=reader;reader=null;
+        if(old)try{var p=old.cancel();if(p&&p.catch)p.catch(function(){});}catch(ignore){}
+        if(stream)try{stream.getTracks().forEach(function(t){t.stop();});}catch(ignore){}
+        stream=null;
+      }
+      function tryTrack(){
+        if(dead||trackState!=="idle"||v.paused)return;
+        if(v.mediaKeys||!v.captureStream||!window.MediaStreamTrackProcessor){trackState=v.mediaKeys?"protected":"unsupported";return;}
+        try{
+          stream=v.captureStream();
+          var track=stream.getVideoTracks()[0];
+          if(!track)throw Error("missing");
+          var source=new window.MediaStreamTrackProcessor({track:track,maxBufferSize:1});
+          var owner=reader=source.readable.getReader();
+          trackState="waiting";trackStart=performance.now();
+          function end(){
+            if(dead||reader!==owner)return;
+            stopTrack();trackState="ended";retryAt=0;
+            if(route==="track"){ready=false;route="";c.style.display="none";}
+          }
+          function next(){
+            if(dead||reader!==owner)return;
+            owner.read().then(function(packet){
+              var image=packet.value;
+              if(dead||reader!==owner){if(image)image.close();return;}
+              if(packet.done||!image){end();return;}
+              try{
+                var clock=performance.now();
+                if(!v.paused&&valid()&&v.readyState>=2&&(trackState==="waiting"?clock>=trackProbeAt:clock>=retryAt)){
+                  trackProbeAt=clock+250;trackFrame=image;
+                  capture(clock,v.currentTime);
+                  if(ready&&route==="track"){trackState="active";trackTime=clock;}
+                  else if(ready||clock-trackStart>2500)end();
+                }
+              }catch(ignore){end();}
+              finally{trackFrame=null;image.close();}
+              next();
+            },end);
+          }
+          next();
+        }catch(ignore){stopTrack();trackState="failed";}
+      }
       function clearEdges(){if(edges){edges.dispose();edges=null;}}
       function copyFrame(now,media){
         if(copyDisabled||typeof window.VideoFrame!=="function"||v.mediaKeys||w*h>8847360)return false;
@@ -39339,6 +39404,12 @@ return  QRCode;
         gl.activeTexture(gl.TEXTURE0+3);
         gl.bindTexture(gl.TEXTURE_2D,tex[3]);
         checkGL("bind");
+        if(path==="track"){
+          var probeResult=inspect(trackFrame,true,false);
+          if(probeResult.issue)return probeResult;
+          gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,trackFrame);
+          checkGL(path);format=gl.RGBA;return probeResult;
+        }
         if(path==="direct"){
           // Only the motion grid crosses to JS. Upload the video without a full-size 2D staging canvas.
           var tiny=inspect(v,true,false);
@@ -39415,9 +39486,11 @@ return  QRCode;
         if(preferred)order.unshift(preferred);
         if(bitmap)order.unshift("bitmap");
         if(copyReady)order.unshift("cpu");
+        if(trackFrame)order.unshift("track");
         var tried={},result=null;
         for(var i=0;i<order.length;i++){
           var path=order[i];
+          if(path==="track"&&!trackFrame)continue;
           if(path==="cpu"&&!copyReady)continue;
           if(tried[path] || excluded[path] || ((path==="canvas" || path==="rgba") && !rgb))continue;
           tried[path]=true;
@@ -39467,17 +39540,21 @@ return  QRCode;
         status="Оригінал · "+(result.issue==="black"?"темний кадр":result.issue==="green"?"зелений кадр від декодера":"немає доступу до відеошару");
         if(bad>=3){
           retryAt=now+350;
+          if(bad>=4)tryTrack();
           if(!edges&&cfg.sharp)try{edges=filterOnly(v,true);if(edges)report("svg-sharp",{level:cfg.sharp});}catch(ignore){}
           status=(edges?"Лише чіткість (SVG)":"Оригінал")+" · кадри недоступні, повторна перевірка";
         }
       }
       function capture(now,media){
         if(v.readyState<2 || v.seeking || now<retryAt)return;
-        if(!copyReady&&(route==="cpu"||bad>=2)&&!bitmap&&copyFrame(now,media))return;
+        if(!trackFrame&&reader&&trackState==="waiting"&&performance.now()-trackStart<600)return;
+        if(!trackFrame&&reader&&trackState==="active"&&performance.now()-trackTime<250)return;
+        if(!trackFrame&&!copyReady&&(route==="cpu"||bad>=2)&&!bitmap&&copyFrame(now,media))return;
         var began=performance.now(),result;
         if(route==="bitmap" && !bitmap && pending && performance.now()-requestedAt<=750)return;
         result=chooseCapture();
         if(result.issue){hideInvalid(now,result);return;}
+        if(reader&&route!=="track"){stopTrack();trackState="idle";}
         if(bad){report("recovered",{after:bad});firstFrame=true;start=0;count=0;}
         bad=0;retryAt=0;
         var total=W*H,sum=result.sum,delta=(media-lastMedia)*1000/(v.playbackRate||1);
@@ -39575,6 +39652,7 @@ return  QRCode;
       function frame(now,meta){
         if(!valid())return;
         try{
+          callbacksSeen++;
           if(v.readyState>=2 && meta.mediaTime!==lastMedia)capture(meta.expectedDisplayTime||now,meta.mediaTime);
           cb=v.requestVideoFrameCallback(frame);
         }catch(err){error(err);}
@@ -39582,6 +39660,7 @@ return  QRCode;
       function tick(now){
         if(!valid())return;
         try {
+          if(reader&&!v.paused&&performance.now()-(trackTime||trackStart)>3200){stopTrack();trackState="timeout";}
           if(bad && now>=retryAt && now-stamp>200 && v.readyState>=2){
             stamp=now;capture(now,v.currentTime);if(ready)draw(now);
           }
