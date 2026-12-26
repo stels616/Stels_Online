@@ -8,7 +8,7 @@
       : timeline.link(movie);
     return timeline.view(hash, link);
   }
-  var STELS_ONLINE_VERSION = "1.1.238",
+  var STELS_ONLINE_VERSION = "1.1.196",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -268,13 +268,12 @@
     STELS_WATCH_HISTORY_KEY = "stels_online_watch_history",
     STELS_WATCH_HISTORY_MAX = 300,
     STELS_SOURCE_DEFAULTS_KEY = "stels_online_sources_defaults_197",
-    STELS_DEFAULT_ENABLED_SOURCES = ["uamovie", "serialno", "uakinocomua", "uaserial", "uafilms-tortuga", "uafilms-ashdi", "uafilms-zetvideo", "uaflix", "uakinoax", "uaserials", "uafilm", "kinotron", "eneyida", "videohub", "veoveo", "fanserials", "kinoman", "vkvideo", "lumio-zetflix", "rutube", "zetflixnet", "collaps", "lumio-hdvb", "zerx", "vkmovie"],
+    STELS_DEFAULT_ENABLED_SOURCES = ["uamovie", "serialno", "uakinocomua", "uaserial", "uafilms-tortuga", "uafilms-ashdi", "uafilms-zetvideo", "uaflix", "uaserials", "uafilm", "kinotron", "eneyida", "videohub", "veoveo", "fanserials", "kinoman", "vkvideo", "lumio-zetflix", "rutube", "zetflixnet", "collaps", "lumio-hdvb", "zerx"],
     STELS_REQUESTED_SOURCE_NAMES = ["uamovie", "serialno", "uakinocomua", "uaserial", 
       "uafilms-tortuga",
       "uafilms-ashdi",
       "uafilms-zetvideo",
       "uaflix",
-      "uakinoax",
       "uaserials",
       "uafilm",
       "kinotron",
@@ -353,7 +352,6 @@
       serialno: "Serialno",
       uakinocomua: "UAKino",
       uaserial: "UASerial",
-      uakinoax: "UAKino (AX)",
       rezka720: "Rezka ~ 720",
       "uafilms-ashdi": "Ashdi",
       "uafilms-tortuga": "Tortuga",
@@ -376,7 +374,6 @@
       zerx4k: "zerx4k",
       eneyida: "eneyida",
       uaserials: "uaserials",
-      uakinoax: "uakinoax",
       kinotochka: "rc-kinotochka",
       iremux: "rc-iremux",
       uaflix: "uaflix",
@@ -1413,6 +1410,19 @@
   }
   function stelsEnsureSourceDefaults() {
     try {
+      if (!Lampa.Storage.get("stels_ua_migration_239",false)) {
+        var oldOrder=Lampa.Storage.get(STELS_SOURCES_ORDER_KEY,[]), hidden=Lampa.Storage.get(STELS_SOURCES_HIDE_KEY,null);
+        var obsolete="uakinoax";
+        function kept(k){return stelsNormalizeSourceKey(k)!==obsolete;}
+        if(Array.isArray(oldOrder)&&oldOrder.indexOf(obsolete)>=0)Lampa.Storage.set(STELS_SOURCES_ORDER_KEY,oldOrder.filter(kept));
+        if(Array.isArray(hidden)){
+          var defaults=stelsDefaultHiddenSources().filter(function(k){return k!=="vkmovie";});
+          var clean=hidden.filter(kept);
+          if(clean.slice().sort().join("|")===defaults.sort().join("|"))clean.push("vkmovie");
+          if(clean.join("|")!==hidden.join("|"))Lampa.Storage.set(STELS_SOURCES_HIDE_KEY,clean);
+        }
+        Lampa.Storage.set("stels_ua_migration_239",true);
+      }
       var added = ["uamovie", "serialno", "uakinocomua", "uaserial"];
       if (!Lampa.Storage.get("stels_ua_added_238", false)) {
         var prior = Lampa.Storage.get(STELS_SOURCES_ORDER_KEY, []);
@@ -2562,7 +2572,7 @@
       storage: stelsStorageSnapshot()
     };
     return (
-      "Stels_Online debug log\n\nPicture diagnostics 1.1.238:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
+      "Stels_Online debug log\n\nPicture diagnostics 1.1.239:\n" + stelsSafeJson(stelsPictureHistory) + "\n\nAd diagnostics (newest session):\n" +
       stelsSafeJson(
         (function () {
           try {
@@ -15381,7 +15391,7 @@ function finish(err){if(stopped)return;stopped=true;if(err!=='cancelled')recordS
 function viaEdge(q,nextFn){if(stopped)return;var path='/catalog?src='+sourceObj.id+'&q='+encodeURIComponent(q);active=edgeFetch(path,{timeout:6500},function(text){var obj=null;try{obj=JSON.parse(text);}catch(e){}if(obj&&Array.isArray(obj.data)){attemptsOk=true;addHits(obj.data);if(enough())return finish('');}nextFn('');},function(err){nextFn(describeErr(err));});}
 function tryVariant(){if(stopped)return;if(vIdx>=variants.length){if(!attemptsOk&&hostIdx+1<hostCandidates.length){hostIdx++;host=hostCandidates[hostIdx];vIdx=0;return tryVariant();}return finish(attemptsOk?'':'сайт недоступний');}var q=variants[vIdx++];var searchUrl=sourceObj.searchPath?
 (host+sourceObj.searchPath+encodeURIComponent(q)):
-(host+'/index.php?do=search&subaction=search&story='+encodeURIComponent(q));var postUrl=host+'/index.php?do=search';var postBody='do=search&subaction=search&search_start=0&full_search=0&result_from=1&story='+encodeURIComponent(q);if(!isAndroid()&&!ua.isAllowedHost(host)){return tryVariant();}if(!isAndroid()&&ua.isAllowedHost(host)){return viaEdge(q,function(edgeErr){if(!edgeErr&&attemptsOk)return tryVariant();active=deviceFetch(searchUrl,{referer:host+'/'},function(err,html){if(err)return tryVariant();try{var list=ua.parseList(html,host,sourceObj.id);attemptsOk=true;addHits(list);if(enough())return finish('');}catch(e){}tryVariant();});});}if(sourceObj.searchPath){active=deviceFetch(searchUrl,{referer:host+'/'},function(errG,htmlG){if(stopped)return;if(!errG){try{var listG=ua.parseList(htmlG,host,sourceObj.id);attemptsOk=true;addHits(listG);if(enough())return finish('');}catch(eG){}}tryVariant();});return;}active=deviceFetch(postUrl,{body:postBody,referer:host+'/'},function(err,html){if(stopped)return;if(!err){try{var list=ua.parseList(html,host,sourceObj.id);attemptsOk=true;addHits(list);if(enough())return finish('');}catch(e){}}active=deviceFetch(searchUrl,{referer:host+'/'},function(err2,html2){if(stopped)return;if(!err2){try{var list2=ua.parseList(html2,host,sourceObj.id);attemptsOk=true;addHits(list2);if(enough())return finish('');}catch(e2){}}tryVariant();});});}tryVariant();return{abort:function(){stopped=true;if(active&&active.abort)active.abort();}};}
+(host+'/index.php?do=search&subaction=search&story='+encodeURIComponent(q));var postUrl=host+'/index.php?do=search';var postBody='do=search&subaction=search&search_start=0&full_search=0&result_from=1&story='+encodeURIComponent(q);if(!isAndroid()&&host===sourceObj.host&&ua.isAllowedHost(host)){return viaEdge(q,function(edgeErr){if(!edgeErr&&attemptsOk)return tryVariant();active=deviceFetch(searchUrl,{referer:host+'/'},function(err,html){if(err)return tryVariant();try{var list=ua.parseList(html,host,sourceObj.id);attemptsOk=true;addHits(list);if(enough())return finish('');}catch(e){}tryVariant();});});}if(sourceObj.searchPath){active=deviceFetch(searchUrl,{referer:host+'/'},function(errG,htmlG){if(stopped)return;if(!errG){try{var listG=ua.parseList(htmlG,host,sourceObj.id);attemptsOk=true;addHits(listG);if(enough())return finish('');}catch(eG){}}tryVariant();});return;}active=deviceFetch(postUrl,{body:postBody,referer:host+'/'},function(err,html){if(stopped)return;if(!err){try{var list=ua.parseList(html,host,sourceObj.id);attemptsOk=true;addHits(list);if(enough())return finish('');}catch(e){}}active=deviceFetch(searchUrl,{referer:host+'/'},function(err2,html2){if(stopped)return;if(!err2){try{var list2=ua.parseList(html2,host,sourceObj.id);attemptsOk=true;addHits(list2);if(enough())return finish('');}catch(e2){}}tryVariant();});});}tryVariant();return{abort:function(){stopped=true;if(active&&active.abort)active.abort();}};}
 function loadSourcePage(pageObj,opts,cb){opts=opts||{};var url=pageObj.url||ua.query(pageObj.src,'',pageObj.slug,sourceHost(pageObj.src));var host=sourceHost(pageObj.src)||url.replace(/^(https?:\/\/[^/]+).*$/,'$1');var cacheKey='page:'+url;if(!opts.fresh){var cached=cacheGet(pageCache,cacheKey,PAGE_CACHE_TTL);if(cached){setTimeout(function(){cb(null,cached);},0);return{abort:function(){}};}}var stopped=false,handles=[],serverPage=null;
 function fetchPage(address,o,next){o.direct=!!opts.quiet;return deviceFetch(address,o,next);}
 function done(err,data){if(stopped)return;stopped=true;var failed=!!err;if(serverPage&&!(data&&data.items&&data.items.length)){err=null;data=serverPage;}var found=!!(!err&&data&&data.items&&data.items.length);
@@ -15389,7 +15399,7 @@ function answer(){if(found)cacheSet(pageCache,cacheKey,data,60);cb(err,data);}if
 function dropTrailerEpisodes(items,next){var left=3,over=false,timer=setTimeout(end,2500);
 function end(){if(over)return;over=true;clearTimeout(timer);next();}
 function check(){var last=items[items.length-1];if(!left--||items.length<2||!last.isEpisodePage)return end();handles.push(fetchPage(last.url,{referer:url,timeout:2500},function(err,html){if(over)return;var pl=err?null:ua.parsePlayers(html,host);if(pl&&(pl.iframes.length||ua.parseItems(html,'',last.season).length))last.hasVideo=true;if(!pl||!pl.trailer||last.hasVideo)return end();items.pop();check();}));}check();}
-function loadDirect(){var h1=fetchPage(url,{referer:host+'/'},function(err,html){if(stopped)return;if(err){if(pageObj.slug&&ua.isAllowedHost(url)&&!serverPage&&!opts.quiet){var edgePath='/catalog?src='+pageObj.src+'&slug='+encodeURIComponent(pageObj.slug)+'&mode=page';handles.push(edgeFetch(edgePath,{timeout:15000},function(text){var obj=null;try{obj=JSON.parse(text);}catch(e){}if(obj&&obj.page)return done(null,obj.page);done(err,null);},function(){done(err,null);}));return;}return done(err,null);}var meta=ua.parsePage(html,url,host);var players=ua.parsePlayers(html,host);var pageSeason=ua.seasonOf(meta.title||pageObj.title);var items=[],seen={},errors=[];
+function loadDirect(){var h1=fetchPage(url,{referer:host+'/'},function(err,html){if(stopped)return;if(err){if(pageObj.slug&&host===ua.getSource(pageObj.src).host&&ua.isAllowedHost(url)&&!serverPage&&!opts.quiet){var edgePath='/catalog?src='+pageObj.src+'&slug='+encodeURIComponent(pageObj.slug)+'&mode=page';handles.push(edgeFetch(edgePath,{timeout:15000},function(text){var obj=null;try{obj=JSON.parse(text);}catch(e){}if(obj&&obj.page)return done(null,obj.page);done(err,null);},function(){done(err,null);}));return;}return done(err,null);}var meta=ua.parsePage(html,url,host);var players=ua.parsePlayers(html,host);var pageSeason=ua.seasonOf(meta.title||pageObj.title);var items=[],seen={},errors=[];
 function pushItem(it){var key=(it.season||0)+':'+(it.episode||0)+':'+(it.group||'')+':'+(it.url||(it.stream&&it.stream.url)||it.title);if(seen[key])return;seen[key]=true;it.pageUrl=url;items.push(it);}
 function finishAll(){if(stopped)return;if(items.length>1){items.sort(function(a,b){var sa=a.season||0,sb=b.season||0;if(sa!==sb)return sa-sb;return(a.episode||0)-(b.episode||0);});}var result={src:pageObj.src,name:ua.labels[pageObj.src]||pageObj.src,url:url,slug:pageObj.slug||'',title:meta.title||pageObj.title,original:meta.original||pageObj.original||'',year:meta.year||pageObj.year||'',poster:meta.poster||pageObj.poster||'',season:pageSeason,items:items,trailerOnly:!items.length&&!players.iframes.length&&players.trailer,errors:errors};if(!items.length&&!result.trailerOnly&&errors.length)return done(new Error(errors[0]),result);done(null,result);}
 function loadDirectEpisodes(after){if(items.length||!ua.parseDirectEpisodeLinks)return after();var direct=ua.parseDirectEpisodeLinks(html,host,url);if(!direct.episodes.length&&!direct.seasons.length)return after();for(var di=0;di<direct.episodes.length;di++)pushItem(direct.episodes[di]);if(!direct.seasons.length)return after();limitedRun(direct.seasons,4,function(seaObj,next){var hSea=fetchPage(seaObj.url,{referer:url,timeout:9000},function(sErr,sHtml){if(!sErr&&sHtml){var sub=ua.parseDirectEpisodeLinks(sHtml,host,seaObj.url);for(var k=0;k<sub.episodes.length;k++)pushItem(sub.episodes[k]);}next();});handles.push(hSea);},after);}
@@ -15397,12 +15407,22 @@ function loadSiblings(after){var distinctSeasons=[];for(var si=0;si<items.length
 function loadIframes(after){var frames=players.iframes.slice(0,4);if(!frames.length)return loadDirectEpisodes(after);limitedRun(frames,4,function(fUrl,next){var hF=fetchPage(fUrl,{referer:url,player:true,timeout:8000},function(fErr,fHtml){if(fErr){errors.push(describeErr(fErr));return next();}var parsedItems=ua.parseItems(fHtml,'',pageSeason);for(var i=0;i<parsedItems.length;i++)pushItem(parsedItems[i]);next();});handles.push(hF);},function(){if(!items.length)loadDirectEpisodes(function(){loadSiblings(after);});else loadSiblings(after);});}if(players.playlist){var userHash=(html.match(/dle_login_hash\s*=\s*['"]([^'"]+)['"]/)||[])[1]||'';var ajaxUrl=host+'/engine/ajax/playlists.php?news_id='+encodeURIComponent(players.playlist.newsId)+
 '&xfield='+encodeURIComponent(players.playlist.xfield)+
 (userHash?'&user_hash='+encodeURIComponent(userHash):'')+
-'&time='+Date.now();handles.push(fetchPage(ajaxUrl,{xhr:true,referer:url,timeout:8000},function(pErr,text){if(!pErr&&text){var body=text;try{var j=JSON.parse(text);if(j&&j.response)body=String(j.response);}catch(e){}var list=ua.parsePlaylist(body,host);for(var i=0;i<list.length;i++)pushItem(list[i]);}if(!items.length)loadIframes(finishAll);else finishAll();}));}else{var inline=ua.parseItems(html,'',pageSeason);for(var ii=0;ii<inline.length;ii++)pushItem(inline[ii]);if(players.iframes.length)loadIframes(finishAll);else loadDirectEpisodes(finishAll);}});handles.push(h1);}if(!isAndroid()&&pageObj.slug&&ua.isAllowedHost(url)){var fastEdgePath='/catalog?src='+pageObj.src+'&slug='+encodeURIComponent(pageObj.slug)+'&mode=page';handles.push(edgeFetch(fastEdgePath,{timeout:9000},function(text){if(stopped)return;var obj=null;try{obj=JSON.parse(text);}catch(e){}if(obj&&obj.page){if((obj.page.items&&obj.page.items.length)||obj.page.trailerOnly)return done(null,obj.page);serverPage=obj.page;}loadDirect();},function(){if(!stopped)loadDirect();}));}else{loadDirect();}return{abort:function(){stopped=true;for(var i=0;i<handles.length;i++){if(handles[i]&&handles[i].abort)handles[i].abort();}}};}
+'&time='+Date.now();handles.push(fetchPage(ajaxUrl,{xhr:true,referer:url,timeout:8000},function(pErr,text){if(!pErr&&text){var body=text;try{var j=JSON.parse(text);if(j&&j.response)body=String(j.response);}catch(e){}var list=ua.parsePlaylist(body,host);for(var i=0;i<list.length;i++)pushItem(list[i]);}if(!items.length)loadIframes(finishAll);else finishAll();}));}else{var inline=ua.parseItems(html,'',pageSeason);for(var ii=0;ii<inline.length;ii++)pushItem(inline[ii]);if(players.iframes.length)loadIframes(finishAll);else loadDirectEpisodes(finishAll);}});handles.push(h1);}if(!isAndroid()&&pageObj.slug&&host===ua.getSource(pageObj.src).host&&ua.isAllowedHost(url)){var fastEdgePath='/catalog?src='+pageObj.src+'&slug='+encodeURIComponent(pageObj.slug)+'&mode=page';handles.push(edgeFetch(fastEdgePath,{timeout:9000},function(text){if(stopped)return;var obj=null;try{obj=JSON.parse(text);}catch(e){}if(obj&&obj.page){if((obj.page.items&&obj.page.items.length)||obj.page.trailerOnly)return done(null,obj.page);serverPage=obj.page;}loadDirect();},function(){if(!stopped)loadDirect();}));}else{loadDirect();}return{abort:function(){stopped=true;for(var i=0;i<handles.length;i++){if(handles[i]&&handles[i].abort)handles[i].abort();}}};}
 function resolveItemStream(item,pageUrl,cb){if(item.stream&&item.stream.url){setTimeout(function(){cb(null,item.stream);},0);return{abort:function(){}};}if(!item.url){setTimeout(function(){cb(new Error('немає посилання на плеєр'),null);},0);return{abort:function(){}};}var stopped=false,active=null;
 function finish(err,st){if(stopped)return;stopped=true;cb(err,st);}
 function pick(list){var same=!item.episode?[]:list.filter(function(x){return x.episode===item.episode;});item.stream=(same.filter(function(x){return x.season===item.season;})[0]||same[0]||list[0]).stream;finish(null,item.stream);}
 function fromPlayerHtml(html){var list=ua.parseItems(html,item.group,item.season);if(!list.length)return finish(new Error('посилання на відео не знайдено'),null);pick(list);}active=deviceFetch(item.url,{referer:pageUrl,player:!item.isEpisodePage,timeout:12000},function(err,html){if(err)return finish(err,null);var directItems=ua.parseItems(html,item.group,item.season);if(directItems.length)return pick(directItems);var pl=ua.parsePlayers(html,item.url.replace(/^(https?:\/\/[^/]+).*$/,'$1'));if(!pl.iframes.length){return finish(new Error(pl.trailer?'на сторінці лише трейлер':'посилання на відео не знайдено'),null);}active=deviceFetch(pl.iframes[0],{referer:item.url,player:true,timeout:12000},function(fErr,fHtml){if(fErr)return finish(fErr,null);fromPlayerHtml(fHtml);});});return{abort:function(){stopped=true;if(active&&active.abort)active.abort();}};}
-function get(key,fallback){return L.Storage.get(id+'_'+key,fallback);}
+function get(key,fallback){
+  if(key.indexOf("host_")===0){
+    var code=key.slice(5), name=Object.keys(stelsTvKeys).filter(function(k){return stelsTvKeys[k]===code;})[0];
+    if(name){
+      var raw=String(L.Storage.get("stels_online_host_"+name,"")||"").trim();
+      if(raw&&!/^https?:/i.test(raw))raw="https://"+raw.replace(/^\/\//,"");
+      return ua.normalizeHost(raw,fallback);
+    }
+  }
+  return L.Storage.get(id+'_'+key,fallback);
+}
 function set(key,value){if(L.Storage.set)L.Storage.set(id+'_'+key,value);}
 function yes(key,fallback){return/^(true|1)$/.test(String(get(key,fallback)));}
 function clean(s){return String(s||'').replace(/[<>]/g,'').trim().slice(0,180);}
@@ -15416,7 +15436,7 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
             searchSingleSource(src,v.search,v.match,q.year,0,q.original,q.serial,function(res){
               if(res.error&&!res.pages.length)return reject(new Error(res.error));
               resolve(res.pages.filter(function(p){
-                if(!p.url && p.slug)p.url=ua.query(src.id,"",p.slug,src.host);
+                if(!p.url && p.slug)p.url=ua.query(src.id,"",p.slug,sourceHost(src.id));
                 if(!p.url || !(p.named || p.score>=75 || (q.original&&ua.sameOriginal(p,q.original))))return false;
                 if(Object.keys(pages).length>=120)delete pages[Object.keys(pages)[0]];pages[p.url]=p;return true;
               }));
@@ -15857,7 +15877,7 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
               L(
                 s,
                 function (t) {
-                  e({ file: t.stream, quality: t.qualitys || !1 });
+                  e({ file: t.stream, quality: t.qualitys || !1, qualityLabel: stelsTvId(i) ? f(t.item.stream) : "" });
                 },
                 function () {
                   Lampa.Noty.show(Lampa.Lang.translate("stels_online_nolink"));
@@ -16124,7 +16144,7 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
     }
     try{
       req=new Lampa.Reguest();req.timeout(4500);
-      req.native(url,end,function(){end("");},false,{dataType:"text",headers:headers||{}});
+      req[typeof req.native==="function"?"native":"silent"](url,end,function(){end("");},false,{dataType:"text",headers:headers||{}});
     }catch(err){end("");}
   }
   function uaProbeRows(api,row,cb){
@@ -17022,485 +17042,6 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
   }
   function kinotron(e, t) {
     stelsUakSource.call(this, e, t, "kinotron");
-  }
-  function uakinoax(e, t) {
-    var i = "https://api.uakino.app",
-      a = new Lampa.Reguest(),
-      n = [],
-      r = t || {},
-      o = "",
-      s = !1,
-      l = 0,
-      c = null,
-      u = !1,
-      p = { season: [], voice: [] },
-      m = [],
-      d = [],
-      f = { season: 0, voice: 0, voice_name: "" };
-    function v() {
-      try {
-        if (Lampa.Platform.is("android")) return 1;
-        var e = 'video/mp4; codecs="hvc1.1.6.L153.90"';
-        if (window.MediaSource && MediaSource.isTypeSupported && MediaSource.isTypeSupported(e)) return 1;
-        if (document.createElement("video").canPlayType(e)) return 1;
-      } catch (e) {}
-      return 0;
-    }
-    function h(e) {
-      return Object.keys(e)
-        .filter(function (t) {
-          return void 0 !== e[t] && null !== e[t] && "" !== e[t];
-        })
-        .map(function (t) {
-          return t + "=" + encodeURIComponent(e[t]);
-        })
-        .join("&");
-    }
-    function g(e, t, i, n) {
-      var r = n || a;
-      try {
-        r.timeout(15e3);
-      } catch (e) {}
-      r.native(
-        e,
-        function (e) {
-          s || t(e || {});
-        },
-        function (e, a) {
-          if (!s) {
-            if (e && 404 == e.status) {
-              var n = null;
-              try {
-                n = JSON.parse(e.responseText);
-              } catch (e) {}
-              return t(n || { found: !1 });
-            }
-            i(r.errorDecode ? r.errorDecode(e, a) : "network");
-          }
-        },
-        !1,
-        { dataType: "json" }
-      );
-    }
-    function _(e) {
-      return (
-        i +
-        "/hls/api/play?" +
-        h({
-          movie: l,
-          s:
-            ((t = Lampa.Storage.get("uakino_sid", "")),
-            t ||
-              ((t = "lp" + Math.random().toString(36).slice(2) + Date.now().toString(36)),
-              Lampa.Storage.set("uakino_sid", t)),
-            t),
-          hevc: v(),
-          voice: e.voice,
-          season: e.season,
-          episode: e.episode,
-          q: e.q
-        })
-      );
-      var t;
-    }
-    function y(e) {
-      return e || "Українська";
-    }
-    function b(e) {
-      var t,
-        a = e && (e.manifest_abs || (e.manifest ? i + e.manifest : ""));
-      return a ? ((t = a) && !/\.m3u8($|\?)/.test(t) ? t + ".m3u8" : t) : "";
-    }
-    function L(e) {
-      return (
-        !!(e && e.subs && e.subs.length) &&
-        e.subs.map(function (e) {
-          return { label: e.label, url: i + e.url };
-        })
-      );
-    }
-    function k(e, t) {
-      return (e || null) === (t || null);
-    }
-    function x(e) {
-      return (c.episodes || []).filter(function (t) {
-        return k(t.voice, e) && null != t.episode;
-      });
-    }
-    function S() {
-      var t = c.voices && c.voices.length ? c.voices : [null];
-      if (
-        ((m = t.map(function (e) {
-          return { title: y(e), voice: e };
-        })),
-        (p = {
-          season: [],
-          voice: m.map(function (e) {
-            return e.title;
-          }),
-          voice_quality: m.map(function () {
-            return "1080p";
-          })
-        }),
-        f.voice_name)
-      ) {
-        var i = p.voice.indexOf(f.voice_name);
-        -1 !== i && (f.voice = i);
-      }
-      if ((p.voice[f.voice] || (f.voice = 0), (d = []), c.is_series)) {
-        var a = m[f.voice].voice;
-        ((d = x(a)
-          .map(function (e) {
-            return e.season;
-          })
-          .filter(function (e, t, i) {
-            return i.indexOf(e) === t;
-          })
-          .sort(function (e, t) {
-            return e - t;
-          })),
-          (p.season = d.map(function (e) {
-            return Lampa.Lang.translate("torrent_serial_season") + " " + e;
-          })),
-          p.season[f.season] || (f.season = 0));
-      }
-      e.filter(p, f, (c.is_series && c.episodes) || []);
-    }
-    function w(e) {
-      return {
-        title: o,
-        quality: u ? "4K" : "1080p",
-        info: m.length > 1 ? " / " + Lampa.Utils.shortText(e.title, 50) : "",
-        voice: e.voice,
-        has4k: u
-      };
-    }
-    function T(t, i) {
-      return x(t.voice)
-        .filter(function (e) {
-          return e.season === i;
-        })
-        .sort(function (e, t) {
-          return e.episode - t.episode;
-        })
-        .map(function (i) {
-          return (function (t, i) {
-            var a = t.title && !/^\s*(серія|епізод|episode)\s*\d+\s*$/i.test(t.title);
-            return {
-              title: e.formatEpisodeTitle(t.season, t.episode, a ? t.title : ""),
-              quality: "1080p",
-              info: " / " + Lampa.Utils.shortText(i.title, 50),
-              season: t.season,
-              episode: t.episode,
-              voice: i.voice
-            };
-          })(i, t);
-        });
-    }
-    function U() {
-      var e = m[f.voice] || { title: y(null), voice: null };
-      return c.is_series ? T(e, d[f.season]) : [w(e)];
-    }
-    function C(e) {
-      return e.season ? e.title : o + (e.title == o ? "" : " / " + e.title);
-    }
-    function stelsUaTimeline(item) { return stelsLinkedView(q(item), r.movie, item); }
-    function q(e, t) {
-      var i = r.movie.original_title;
-      if (!e.season) return Lampa.Utils.hash(t ? i + e.title : i);
-      var a = [e.season, e.season > 10 ? ":" : "", e.episode, i];
-      return (t && a.push(p.voice[f.voice]), Lampa.Utils.hash(a.join("")));
-    }
-    function E(e, t, i) {
-      var a = new Lampa.Reguest();
-      n.push(a);
-      var r = e.has4k ? 2 : 1,
-        o = null,
-        s = null,
-        l = !1,
-        c = function () {
-          if (!(--r > 0 || l)) {
-            var a = b(o);
-            if (!a) return i();
-            ((e.stream = a), (e.subtitles = L(o) || L(s) || !1));
-            var n = b(s);
-            ((e.qualitys = !!n && { "4K": n, "1080p": a }), t(e));
-          }
-        };
-      if (
-        (g(
-          _({ voice: e.voice, season: e.season, episode: e.episode }),
-          function (e) {
-            ((o = e), c());
-          },
-          function () {
-            l || ((l = !0), i());
-          },
-          a
-        ),
-        e.has4k)
-      ) {
-        var u = new Lampa.Reguest();
-        (n.push(u),
-          g(
-            _({ q: "2160" }),
-            function (e) {
-              ((s = e), c());
-            },
-            function () {
-              c();
-            },
-            u
-          ));
-      }
-    }
-    function A(t, i) {
-      var a = (function (t) {
-          return (
-            !(m.length < 2) &&
-            m.map(function (i, a) {
-              var n = k(i.voice, t.voice),
-                r = i.title;
-              try {
-                r = stelsVoiceDisplayName(
-                  i.title,
-                  (p.voice_quality && p.voice_quality[a]) || "",
-                  t.season && p.voice_episodes ? p.voice_episodes[a] : 0
-                );
-              } catch (e) {}
-              return {
-                language: r,
-                name: r,
-                title: r,
-                number: !1,
-                hide_index: !0,
-                voice: i.voice,
-                selected: n,
-                active: n,
-                checked: n,
-                current: n,
-                enabled: !0,
-                onSelect: function () {
-                  !(function (t, i) {
-                    if (!k(i.voice, t.voice)) {
-                      var a,
-                        n = null;
-                      if (t.season) {
-                        if (
-                          ((n = T(i, t.season)).forEach(function (e) {
-                            ((e.timeline = stelsUaTimeline(e)), e.episode === t.episode && (a = e));
-                          }),
-                          !a)
-                        )
-                          return Lampa.Noty.show("Не вдалося знайти переклад: " + i.title);
-                      } else (a = w(i)).timeline = t.timeline;
-                      try {
-                        Lampa.Player.loading(!0);
-                      } catch (e) {}
-                      E(
-                        a,
-                        function (t) {
-                          try {
-                            Lampa.Player.loading(!1);
-                          } catch (e) {}
-                          var a = (Lampa.Player.playdata && Lampa.Player.playdata()) || {},
-                            r = A(t, a.title || C(t));
-                          ((r.timeline = a.timeline || t.timeline),
-                            Lampa.Player.play(r),
-                            n && Lampa.Platform.version
-                              ? Lampa.Player.playlist(I(n, t, r))
-                              : Lampa.Player.playlist([r]));
-                          try {
-                            var o = p.voice.indexOf(i.title);
-                            -1 !== o && ((f.voice = o), (f.voice_name = i.title), e.saveChoice(f));
-                          } catch (e) {}
-                        },
-                        function () {
-                          try {
-                            Lampa.Player.loading(!1);
-                          } catch (e) {}
-                          Lampa.Noty.show("Не вдалося завантажити переклад: " + i.title);
-                        }
-                      );
-                    }
-                  })(t, i);
-                }
-              };
-            })
-          );
-        })(t),
-        n = {
-          url: t.stream,
-          subtitles: t.subtitles,
-          timeline: t.timeline,
-          title: i,
-          hls_type: "hlsjs",
-          hls_manifest_timeout: 3e4,
-          uakino: { movie: l, voice: t.voice, season: t.season, episode: t.episode }
-        };
-      if (t.qualitys) {
-        var r = parseInt(Lampa.Storage.get("video_quality_default", "1080"), 10) || 1080;
-        ((n.url = r >= 2160 && t.qualitys["4K"] ? t.qualitys["4K"] : t.stream),
-          (n.quality = e.renameQualityMap(t.qualitys)),
-          (n._stels_keep_quality = !0));
-      }
-      return (
-        a &&
-          ((n.translate = { tracks: a }),
-          (n.voiceovers = a),
-          (n.voice_name = y(t.voice)),
-          (n.translate_voice = y(t.voice))),
-        n
-      );
-    }
-    function I(e, t, i) {
-      return e.map(function (e) {
-        if (e === t || (t.season && e.season === t.season && e.episode === t.episode && k(e.voice, t.voice))) return i;
-        var a = A(e, e.title);
-        return (
-          (a.url = function (t) {
-            E(
-              e,
-              function (e) {
-                ((a.url = e.stream), (a.subtitles = e.subtitles), t());
-              },
-              function () {
-                ((a.url = ""), t());
-              }
-            );
-          }),
-          a
-        );
-      });
-    }
-    function O(t) {
-      e.reset();
-      var i = Lampa.Storage.cache("online_view", 5e3, []),
-        a = e.getLastEpisode(t);
-      try {
-        e.rememberVoiceEpisodes(t, p, f, "append-items");
-      } catch (e) {}
-      (t.forEach(function (n) {
-        n.season && ((n.translate_episode_end = a), (n.translate_voice = p.voice[f.voice]));
-        var o = stelsUaTimeline(n),
-          s = Lampa.Template.get("stels_online", n),
-          l = q(n, !0);
-        ((n.timeline = o),
-          s.append(Lampa.Timeline.render(o)),
-          Lampa.Timeline.details && s.find(".online__quality").append(Lampa.Timeline.details(o, " / ")),
-          -1 !== i.indexOf(l) &&
-            s.append('<div class="torrent-item__viewed">' + Lampa.Template.get("icon_star", {}, !0) + "</div>"),
-          s.on("hover:enter", function () {
-            n.loading ||
-              (r.movie.id && Lampa.Favorite.add("history", r.movie, 100),
-              (n.loading = !0),
-              E(
-                n,
-                function (e) {
-                  e.loading = !1;
-                  var a = A(e, C(e));
-                  (Lampa.Player.play(a),
-                    e.season && Lampa.Platform.version ? Lampa.Player.playlist(I(t, e, a)) : Lampa.Player.playlist([a]),
-                    -1 == i.indexOf(l) &&
-                      (i.push(l),
-                      s.append(
-                        '<div class="torrent-item__viewed">' + Lampa.Template.get("icon_star", {}, !0) + "</div>"
-                      ),
-                      Lampa.Storage.set("online_view", i)));
-                },
-                function () {
-                  ((n.loading = !1), Lampa.Noty.show(Lampa.Lang.translate("stels_online_nolink")));
-                }
-              ));
-          }),
-          e.append(s),
-          e.contextmenu({
-            item: s,
-            view: o,
-            viewed: i,
-            hash_file: l,
-            element: n,
-            file: function (e) {
-              E(
-                n,
-                function (t) {
-                  e({ file: t.stream, quality: t.qualitys || !1 });
-                },
-                function () {
-                  Lampa.Noty.show(Lampa.Lang.translate("stels_online_nolink"));
-                }
-              );
-            }
-          }));
-      }),
-        e.start(!0));
-    }
-    ((this.search = function (t) {
-      var n = (r = t).movie || {};
-      o = r.search || n.title || n.name || "";
-      var s = !!(n.name || n.number_of_seasons || n.first_air_date),
-        p = n.release_date || n.first_air_date || "",
-        m = !r.clarification,
-        d =
-          i +
-          "/hls/api/lampa/find?" +
-          h({
-            tmdb: m ? n.id : "",
-            imdb: m ? n.imdb_id : "",
-            type: s ? "tv" : "movie",
-            year: m ? p.slice(0, 4) : "",
-            title: m ? n.title || n.name : o,
-            orig: m ? n.original_title || n.original_name : ""
-          }),
-        f = function (t) {
-          e.empty(t);
-        };
-      (a.clear(),
-        g(
-          d,
-          function (t) {
-            if (!t.found) return e.emptyForQuery(o);
-            ((l = t.movie_id),
-              a.clear(),
-              g(
-                _({}),
-                function (t) {
-                  ((c = t), (u = !!t.alt4k && !t.is_series && 1 === v()), e.loading(!1), S(), O(U()));
-                },
-                f
-              ));
-          },
-          f
-        ));
-    }),
-      (this.extendChoice = function (e) {
-        Lampa.Arrays.extend(f, e, !0);
-      }),
-      (this.reset = function () {
-        (e.reset(), (f = { season: 0, voice: 0, voice_name: "" }), S(), O(U()), e.saveChoice(f));
-      }),
-      (this.filter = function (t, i, a) {
-        ((f[i.stype] = a.index),
-          "voice" == i.stype && (f.voice_name = p.voice[a.index]),
-          e.reset(),
-          S(),
-          O(U()),
-          e.saveChoice(f));
-      }),
-      (this.destroy = function () {
-        s = !0;
-        try {
-          (typeof stelsStopSafePrecheck==="function" && stelsStopSafePrecheck());
-        } catch (e) {}
-        (a.clear(),
-          n.forEach(function (e) {
-            try {
-              e.clear();
-            } catch (e) {}
-          }),
-          (n = []),
-          (c = null));
-      }));
   }
   function filmix(e, t, i) {
     var a = new Lampa.Reguest(),
@@ -32788,7 +32329,6 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
         { name: "serialno", title: "Serialno", source: new stelsUakSource(this, e, "serialno"), search: true, kp: false, imdb: false },
         { name: "uakinocomua", title: "UAKino", source: new stelsUakSource(this, e, "uakinocomua"), search: true, kp: false, imdb: false },
         { name: "uaserial", title: "UASerial", source: new stelsUakSource(this, e, "uaserial"), search: true, kp: false, imdb: false },
-        { name: "uakinoax", title: "UAKino (AX)", source: new uakinoax(this, e), search: !0, kp: !1, imdb: !1 },
         { name: "uaserials", title: "UASerials", source: new uaserials(this, e), search: !0, kp: !1, imdb: !1 },
         { name: "zerx", title: "Zerx", source: new zerx(this, e), search: !0, kp: !1, imdb: !1 },
         { name: "zerx4k", title: "Zerx 4k", source: new zerx4k(this, e), search: !0, kp: !1, imdb: !1 },
@@ -33482,7 +33022,7 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
         m = 0,
         d = (function (e) {
           return (
-            "uaserials" === (e = stelsNormalizeSourceKey(e || "")) ||
+            "uaserials" === (e = stelsNormalizeSourceKey(e || "")) || !!stelsTvId(e) ||
             "uafilm" === e ||
             "kinotron" === e ||
             "makhno" === e ||
@@ -33498,7 +33038,7 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
             "veoveo" === e || "lumio-hdvb" === e || "videohub" === e
           );
         })(e),
-        manifestSource = ["lumio-hdvb","videohub","veoveo"].indexOf(stelsNormalizeSourceKey(e)) !== -1,
+        manifestSource = !!stelsTvId(e) || ["lumio-hdvb","videohub","veoveo"].indexOf(stelsNormalizeSourceKey(e)) !== -1,
         f = manifestSource ? 1 : d ? 2 : 1,
         started=Date.now(), received=false;
       function preview(){
@@ -33632,6 +33172,7 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
               p++,
               m || (m = Date.now()),
               e.file(function (e) {
+                if(n||t!==oe)return;
                 try {
                   h(e, "file-result");
                 } catch (e) {}
@@ -33641,7 +33182,15 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
                 try {
                   e && e.quality && h(e.quality, "quality");
                 } catch (e) {}
-                ((p = Math.max(0, p - 1)), _());
+                function complete(info){
+                  if(n||t!==oe)return;
+                  if(info&&info.max)l=Math.max(l,info.max);
+                  p=Math.max(0,p-1);
+                  preview();_();
+                }
+                if(stelsTvId(r._stelsPrecheckSource)&&e&&typeof e.file==="string"&&!l){
+                  uaProbe(e.file,e.headers,complete);
+                }else complete();
               }));
           } catch (e) {
             p = Math.max(0, p - 1);
@@ -33653,7 +33202,7 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
           if(n||t!==oe)return;
           v(e, "append-item");
           try {
-            for (var t = 0; t < arguments.length; t++) v(arguments[t], "append-arg");
+            for (var idx = 0; idx < arguments.length; idx++) v(arguments[idx], "append-arg");
           } catch (e) {}
           preview();_();
         }),
@@ -33922,7 +33471,6 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
                     });
                   if (stelsTvId(a) || stelsTvId(n)) return new stelsUakSource(i,e,stelsTvId(a)?a:n);
                   if ("uaserials" === a || "uaserials" === n) return new uaserials(i, e);
-                  if ("uakinoax" === a || "uakinoax" === n) return new uakinoax(i, e);
                   if ("eneyida" === a || "eneyida" === n) return new eneyida(i, e);
                   if ("lampaua-eneyida" === n) return new eneyida(i, e);
                   if ("kinoukr" === a || "kinoukr" === n)
@@ -36077,6 +35625,10 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
       Lampa.Params.select("stels_online_fancdn_token", "", ""),
       Lampa.Params.select("stels_online_proxy_other_url", "", ""),
       Lampa.Params.select("stels_online_secret_password", "", ""),
+      Lampa.Params.select("stels_online_host_uamovie", "", ""),
+      Lampa.Params.select("stels_online_host_serialno", "", ""),
+      Lampa.Params.select("stels_online_host_uakinocomua", "", ""),
+      Lampa.Params.select("stels_online_host_uaserial", "", ""),
       Lampa.Params.select("stels_online_host_uaserials", "", ""),
       Lampa.Params.select("stels_online_host_uaflix", "", ""),
       Lampa.Params.select("stels_online_host_eneyida", "", ""),
@@ -37586,7 +37138,7 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
       if(status.indexOf("субтитри")>=0)errors.push("CAPTIONS");
       if(status.indexOf("очікування доступних")>=0)errors.push("NOT_READY");
       var rows=[
-        "Stels 1.1.238 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
+        "Stels 1.1.239 | "+os+" | Chromium "+(chrome?chrome[1]:"?"),
         "Input "+(start.input?start.input.join("x"):"?")+" > "+(out.width?out.width+"x"+out.height:"no output"),
         "Target "+(mode.target||mode.size||0)+"p FPS "+(mode.fps||0)+" CNN "+(mode.method||mode.nn||0)+" AA "+(mode.aa||0)+" TS "+(mode.ts||0)+" Sharp "+(mode.sharp||0),
         "Render "+(stats.renderFPS||0)+" fps / "+(stats.actualTarget||mode.fps||0)+" | Rejected "+(stats.rejected||0)+" | Pairs "+(stats.motionPairs||0)+" | Generated "+(stats.intermediate||0),
@@ -40149,12 +39701,12 @@ return  QRCode;
       (e +=
         '\n        <div class="settings-param selector" data-name="stels_online_source_hosts" data-static="true">\n            <div class="settings-param__name">Адреси джерел</div>\n            <div class="settings-param__descr">Дзеркала сайтів UASerials, UAFlix, Eneyida, UAFilm, Kinotron — якщо основна адреса не відкривається</div>\n            <div class="settings-param__status"></div>\n        </div>'),
       (e +=
-        '\n          <div class="settings-param selector" data-name="stels_online_host_uaserials" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://uaserials.my" style="display:none">\n              <div class="settings-param__name">Адреса UASerials</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://uaserials.my</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uaflix" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://uafix.net" style="display:none">\n              <div class="settings-param__name">Адреса UAFlix</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://uafix.net</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_eneyida" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://eneyida.tv" style="display:none">\n              <div class="settings-param__name">Адреса Eneyida</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://eneyida.tv</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uafilm" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://klonua.com" style="display:none">\n              <div class="settings-param__name">Адреса UAFilm</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://klonua.com</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_kinotron" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://kinotron.tv" style="display:none">\n              <div class="settings-param__name">Адреса Kinotron</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://kinotron.tv</div>\n              <div class="settings-param__value"></div>\n          </div>\n        '),
+        '\n          <div class="settings-param selector" data-name="stels_online_host_uamovie" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://ua.movie" style="display:none">\n              <div class="settings-param__name">Адреса UA.Movie</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://ua.movie</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_serialno" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://serialno.tv" style="display:none">\n              <div class="settings-param__name">Адреса Serialno</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://serialno.tv</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uakinocomua" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://uakino.com.ua" style="display:none">\n              <div class="settings-param__name">Адреса UAKino</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://uakino.com.ua</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uaserial" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://uaserial.tv" style="display:none">\n              <div class="settings-param__name">Адреса UASerial</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://uaserial.tv</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uaserials" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://uaserials.my" style="display:none">\n              <div class="settings-param__name">Адреса UASerials</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://uaserials.my</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uaflix" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://uafix.net" style="display:none">\n              <div class="settings-param__name">Адреса UAFlix</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://uafix.net</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_eneyida" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://eneyida.tv" style="display:none">\n              <div class="settings-param__name">Адреса Eneyida</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://eneyida.tv</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uafilm" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://klonua.com" style="display:none">\n              <div class="settings-param__name">Адреса UAFilm</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://klonua.com</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_kinotron" data-type="input" data-string="true" data-stels-hosts-setting="1" placeholder="https://kinotron.tv" style="display:none">\n              <div class="settings-param__name">Адреса Kinotron</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://kinotron.tv</div>\n              <div class="settings-param__value"></div>\n          </div>\n        '),
       (e +=
         '\n        <div class="settings-param selector" data-name="stels_online_episode_view" data-type="select" data-stels-interface-setting="1" style="display:none">\n            <div class="settings-param__name">Відображення серій</div>\n            <div class="settings-param__descr">Як відображати серії</div>\n            <div class="settings-param__value"></div>\n        </div>'),
       Lampa.Template.add(
         "settings_stels_online_source_hosts",
-        '\n        <div>\n          <div class="settings-param selector" data-name="stels_online_host_uaserials" data-type="input" data-string="true" placeholder="https://uaserials.my">\n              <div class="settings-param__name">Адреса UASerials</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://uaserials.my</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uaflix" data-type="input" data-string="true" placeholder="https://uafix.net">\n              <div class="settings-param__name">Адреса UAFlix</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://uafix.net</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_eneyida" data-type="input" data-string="true" placeholder="https://eneyida.tv">\n              <div class="settings-param__name">Адреса Eneyida</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://eneyida.tv</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uafilm" data-type="input" data-string="true" placeholder="https://klonua.com">\n              <div class="settings-param__name">Адреса UAFilm</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://klonua.com</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_kinotron" data-type="input" data-string="true" placeholder="https://kinotron.tv">\n              <div class="settings-param__name">Адреса Kinotron</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://kinotron.tv</div>\n              <div class="settings-param__value"></div>\n          </div>\n        </div>'
+        '\n        <div>\n          <div class="settings-param selector" data-name="stels_online_host_uamovie" data-type="input" data-string="true" placeholder="https://ua.movie">\n              <div class="settings-param__name">Адреса UA.Movie</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://ua.movie</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_serialno" data-type="input" data-string="true" placeholder="https://serialno.tv">\n              <div class="settings-param__name">Адреса Serialno</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://serialno.tv</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uakinocomua" data-type="input" data-string="true" placeholder="https://uakino.com.ua">\n              <div class="settings-param__name">Адреса UAKino</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://uakino.com.ua</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uaserial" data-type="input" data-string="true" placeholder="https://uaserial.tv">\n              <div class="settings-param__name">Адреса UASerial</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://uaserial.tv</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uaserials" data-type="input" data-string="true" placeholder="https://uaserials.my">\n              <div class="settings-param__name">Адреса UASerials</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://uaserials.my</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uaflix" data-type="input" data-string="true" placeholder="https://uafix.net">\n              <div class="settings-param__name">Адреса UAFlix</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://uafix.net</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_eneyida" data-type="input" data-string="true" placeholder="https://eneyida.tv">\n              <div class="settings-param__name">Адреса Eneyida</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://eneyida.tv</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_uafilm" data-type="input" data-string="true" placeholder="https://klonua.com">\n              <div class="settings-param__name">Адреса UAFilm</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://klonua.com</div>\n              <div class="settings-param__value"></div>\n          </div>\n          <div class="settings-param selector" data-name="stels_online_host_kinotron" data-type="input" data-string="true" placeholder="https://kinotron.tv">\n              <div class="settings-param__name">Адреса Kinotron</div>\n              <div class="settings-param__descr">Дзеркало, якщо основна адреса не відкривається. За замовчуванням: https://kinotron.tv</div>\n              <div class="settings-param__value"></div>\n          </div>\n        </div>'
       ),
       Lampa.Template.add(
         "settings_stels_online_interface_settings",
@@ -41007,116 +40559,6 @@ return  QRCode;
       return o(function () {
         return !1 !== Lampa.Storage.get("stels_online_block_ads", !0);
       }, !0);
-    }
-  }
-  function stelsInitUakino4kMenu() {
-    var e = "stels_uakino",
-      t = function () {
-        return Lampa.Api.sources.tmdb;
-      };
-    function i(e, t, i, a, n) {
-      var r = new Lampa.Reguest();
-      (r.timeout(15e3),
-        r.native(
-          "https://uakino.best/hls/api/lampa/list?cat=" +
-            encodeURIComponent(e) +
-            "&page=" +
-            (t || 1) +
-            "&limit=" +
-            (i || 30),
-          function (e) {
-            a(e || {});
-          },
-          function (e, t) {
-            n(r.errorDecode ? r.errorDecode(e, t) : "network");
-          },
-          !1,
-          { dataType: "json" }
-        ));
-    }
-    if (Lampa.Api && Lampa.Api.sources) {
-      Lampa.Api.sources[e] = {
-        category_full: function (t, a, n) {
-          i(
-            t.url || "4k",
-            t.page || 1,
-            30,
-            function (i) {
-              a({
-                results: i.results || [],
-                total_pages: i.total_pages,
-                page: t.page || 1,
-                total_results: i.total_results,
-                source: e
-              });
-            },
-            n
-          );
-        },
-        list: function (e, t, a) {
-          i(e.url || "4k", e.page || 1, 30, t, a);
-        },
-        full: function (e, i, a) {
-          t().full(e, i, a);
-        },
-        seasons: function (e, i, a) {
-          t().seasons(e, i, a);
-        },
-        person: function (e, i, a) {
-          t().person(e, i, a);
-        },
-        search: function (e, i) {
-          t().search ? t().search(e, i) : i([]);
-        },
-        menu: function (e, t) {
-          t([]);
-        },
-        clear: function () {}
-      };
-      var a = function () {
-        setTimeout(function () {
-          try {
-            !(function () {
-              if (!$('.menu [data-uak="4k"], .menu [data-stels-uak4k]').length) {
-                var t = $(".menu .menu__list").eq(0);
-                if (t.length) {
-                  try {
-                    var i = Lampa.Storage.get("menu_sort", "[]");
-                    ("string" == typeof i && (i = JSON.parse(i)),
-                      i &&
-                        i.length &&
-                        ((i = i.filter(function (e) {
-                          return "У 4K" !== e;
-                        })).unshift("У 4K"),
-                        Lampa.Storage.set("menu_sort", i)));
-                  } catch (e) {}
-                  var a = $(
-                    '<li class="menu__item selector" data-stels-uak4k="1"><div class="menu__ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="5" width="20" height="14" rx="2.5"/><text x="12" y="15.4" text-anchor="middle" font-size="8" font-weight="700" fill="currentColor" stroke="none" font-family="Arial,sans-serif">4K</text></svg></div><div class="menu__text">У 4K</div></li>'
-                  );
-                  (a.on("hover:enter", function () {
-                    Lampa.Activity.push({
-                      url: "4k",
-                      title: "У 4K",
-                      component: "category_full",
-                      source: e,
-                      page: 1,
-                      title_from: "UAKino"
-                    });
-                  }),
-                    t.prepend(a));
-                }
-              }
-            })();
-          } catch (e) {
-            console.log("stels uakino 4k menu", e);
-          }
-        }, 1500);
-      };
-      window.appready
-        ? a()
-        : Lampa.Listener.follow("app", function (e) {
-            "ready" === e.type && a();
-          });
     }
   }
   function startPlugin() {
@@ -44655,9 +44097,7 @@ return  QRCode;
       (initMain(), initFilmix(), initSettings());
       try { stelsQualityInstall(); } catch (err) { stelsLog("picture-init-error",{message:err.message}); }
       try { stelsInitCloud(); } catch (e) { stelsLog('cloud-init-error',{message:e.message}); }
-      try {
-        stelsInitUakino4kMenu();
-      } catch (e) {}
+
     }
   }
   window.stels_online_mod_engine_loaded || ((window.stels_online_mod_engine_loaded = !0), startPlugin());
