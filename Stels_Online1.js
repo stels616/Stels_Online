@@ -8,7 +8,7 @@
       : timeline.link(movie);
     return timeline.view(hash, link);
   }
-  var STELS_ONLINE_VERSION = "1.1.196",
+  var STELS_ONLINE_VERSION = "1.1.240",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -268,7 +268,7 @@
     STELS_WATCH_HISTORY_KEY = "stels_online_watch_history",
     STELS_WATCH_HISTORY_MAX = 300,
     STELS_SOURCE_DEFAULTS_KEY = "stels_online_sources_defaults_197",
-    STELS_DEFAULT_ENABLED_SOURCES = ["uamovie", "serialno", "uakinocomua", "uaserial", "uafilms-tortuga", "uafilms-ashdi", "uafilms-zetvideo", "uaflix", "uaserials", "uafilm", "kinotron", "eneyida", "videohub", "veoveo", "fanserials", "kinoman", "vkvideo", "lumio-zetflix", "rutube", "zetflixnet", "collaps", "lumio-hdvb", "zerx"],
+    STELS_DEFAULT_ENABLED_SOURCES = ["uamovie", "serialno", "uakinocomua", "uaserial", "uafilms-tortuga", "uafilms-ashdi", "uafilms-zetvideo", "uaflix", "uaserials", "uafilm", "kinotron", "eneyida", "videohub", "veoveo", "fanserials", "kinoman", "vkvideo", "lumio-zetflix", "rutube", "zetflixnet", "collaps", "lumio-hdvb", "zerx", "liftw"],
     STELS_REQUESTED_SOURCE_NAMES = ["uamovie", "serialno", "uakinocomua", "uaserial", 
       "uafilms-tortuga",
       "uafilms-ashdi",
@@ -304,6 +304,7 @@
       "kinotochka",
       "iremux",
       "alloha",
+      "liftw",
       "mirage",
       "phantom",
       "cdnvideohub",
@@ -331,6 +332,7 @@
       kinotochka: "KinoTochka",
       iremux: "iRemux",
       alloha: "Alloha",
+      liftw: "Liftw",
       mirage: "Mirage",
       phantom: "Phantom",
       cdnvideohub: "CDNVideoHub",
@@ -15558,7 +15560,100 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
       })
     );
   }
-  function stelsUakSource(e, t, i) {
+  
+  function liftwSource(component, object) {
+    var request = new Lampa.Reguest(), revision = 0, destroyed = false;
+    var API = "https://api.liftw.ws";
+    function rows(raw) {
+      if (Array.isArray(raw)) return raw;
+      if (raw && Array.isArray(raw.data)) return raw.data;
+      if (raw && Array.isArray(raw.items)) return raw.items;
+      if (raw && Array.isArray(raw.results)) return raw.results;
+      return [];
+    }
+    function get(url, done, fail) {
+      try {
+        request.timeout(20000);
+        request.silent(url, function (data) { if (!destroyed) done(data); }, function (err) {
+          if (!destroyed && fail) fail(err);
+        });
+      } catch (err) { if (fail) fail(err); }
+    }
+    function titleOf(row) {
+      return String(row && (row.name || row.origin_name || row.title) || "Liftw");
+    }
+    function play(row, movie) {
+      var id = String(row && row.id || "");
+      if (!id) return Lampa.Noty.show("Liftw: немає ID контенту");
+      get(API + "/info/" + encodeURIComponent(id), function (raw) {
+        var info = raw && (raw.item || raw.data || raw) || {};
+        var url = String(info.iframe_uri || "");
+        if (!url) return Lampa.Noty.show("Liftw: не вдалося отримати адресу плеєра");
+        var season = parseInt(object && object.season || 1, 10) || 1;
+        var episode = parseInt(object && object.episode || 1, 10) || 1;
+        if (/[?&]season=/.test(url)) url = url.replace(/([?&])season=\d+/i, "$1season=" + season);
+        else url += (url.indexOf("?") >= 0 ? "&" : "?") + "season=" + season;
+        if (/[?&]episode=/.test(url)) url = url.replace(/([?&])episode=\d+/i, "$1episode=" + episode);
+        else url += "&episode=" + episode;
+        var name = titleOf(info) || titleOf(row);
+        var playerItem = {
+          url: url,
+          title: name,
+          type: "iframe",
+          video_type: "iframe",
+          source: "Liftw"
+        };
+        try {
+          Lampa.Player.play(playerItem);
+          Lampa.Player.playlist([playerItem]);
+          if (movie && Lampa.Favorite && Lampa.Favorite.add) Lampa.Favorite.add("history", movie, 100);
+        } catch (err) {
+          Lampa.Noty.show("Liftw: не вдалося відкрити плеєр");
+        }
+      }, function () { Lampa.Noty.show("Liftw: помилка завантаження інформації"); });
+    }
+    this.search = function (params) {
+      var current = ++revision, movie = params && params.movie || {};
+      var query = String(params && (params.search || params.title) || movie.title || movie.name || movie.original_title || movie.original_name || "").trim();
+      if (!query) return component.empty("Liftw: немає назви для пошуку");
+      get(API + "/search?q=" + encodeURIComponent(query), function (raw) {
+        if (current !== revision || destroyed) return;
+        var list = rows(raw);
+        if (!list.length) return component.empty("Liftw: нічого не знайдено");
+        component.reset();
+        var seen = {};
+        list.forEach(function (row) {
+          var id = String(row && row.id || "");
+          if (!id || seen[id]) return;
+          seen[id] = true;
+          var item = {
+            title: titleOf(row),
+            year: row.year || "",
+            quality: row.quality || "",
+            poster: row.poster || "",
+            source: "Liftw"
+          };
+          var card = Lampa.Template.get("stels_online", item);
+          card.on("hover:enter", function () {
+            if (current === revision && !destroyed) play(row, movie);
+          });
+          component.append(card);
+        });
+        if (!Object.keys(seen).length) component.empty("Liftw: нічого не знайдено");
+        else { if (component.loading) component.loading(false); component.start(true); }
+      }, function () {
+        if (current === revision && !destroyed) component.empty("Liftw: помилка пошуку");
+      });
+    };
+    this.extendChoice = function () {};
+    this.reset = function () {};
+    this.filter = function () {};
+    this.destroy = function () {
+      destroyed = true; revision++;
+      try { request.clear(); } catch (err) {}
+    };
+  }
+function stelsUakSource(e, t, i) {
     var a = (stelsUakSourceDef(i) || { name: i }).name,
       n = t || {},
       r = "",
@@ -32443,7 +32538,8 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
           kp: !0,
           imdb: !0
         },
-        { name: "alloha", title: "Alloha", source: new alloha(this, e), search: !1, kp: !0, imdb: !0, disabled: !0 }
+        { name: "alloha", title: "Alloha", source: new alloha(this, e), search: !1, kp: !0, imdb: !0, disabled: !0 },
+        { name: "liftw", title: "Liftw", source: new liftwSource(this, e), search: !0, kp: !0, imdb: !0 }
       ],
       M = stelsGetSourceOrder(),
       D = (function (e) {
