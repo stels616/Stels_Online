@@ -8,7 +8,7 @@
       : timeline.link(movie);
     return timeline.view(hash, link);
   }
-  var STELS_ONLINE_VERSION = "1.1.240",
+  var STELS_ONLINE_VERSION = "1.1.241",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -15582,6 +15582,43 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
     function titleOf(row) {
       return String(row && (row.name || row.origin_name || row.title) || "Liftw");
     }
+    function normTitle(value) {
+      return String(value || "").toLowerCase()
+        .replace(/ё/g, "е")
+        .replace(/[^\\p{L}\\p{N}]+/gu, " ")
+        .replace(/\\s+/g, " ").trim();
+    }
+    function titleMatches(row, movie, query) {
+      // Prefer stable external IDs whenever the API supplies them.
+      var ids = [
+        [row && (row.imdb_id || row.imdb), movie && (movie.imdb_id || movie.imdb)],
+        [row && (row.kinopoisk_id || row.kp_id || row.kinopoisk), movie && (movie.kinopoisk_id || movie.kp_id)]
+      ];
+      for (var i = 0; i < ids.length; i++) {
+        if (ids[i][0] && ids[i][1] && String(ids[i][0]).replace(/^tt/i, "") === String(ids[i][1]).replace(/^tt/i, "")) return true;
+      }
+      var candidates = [row && row.name, row && row.origin_name, row && row.title]
+        .map(normTitle).filter(Boolean);
+      var targets = [
+        query,
+        movie && movie.title,
+        movie && movie.name,
+        movie && movie.original_title,
+        movie && movie.original_name
+      ].map(normTitle).filter(Boolean);
+      for (var a = 0; a < candidates.length; a++) {
+        for (var b = 0; b < targets.length; b++) {
+          if (candidates[a] === targets[b]) return true;
+          // Allow subtitle/season suffixes, but not unrelated partial-word matches.
+          if (candidates[a].indexOf(targets[b] + " ") === 0 || targets[b].indexOf(candidates[a] + " ") === 0) return true;
+          var cw = candidates[a].split(" "), tw = targets[b].split(" ");
+          var common = 0;
+          tw.forEach(function (word) { if (word.length > 1 && cw.indexOf(word) >= 0) common++; });
+          if (tw.length && common / tw.length >= 0.8 && common / Math.max(cw.length, tw.length) >= 0.65) return true;
+        }
+      }
+      return false;
+    }
     function play(row, movie) {
       var id = String(row && row.id || "");
       if (!id) return Lampa.Noty.show("Liftw: немає ID контенту");
@@ -15596,11 +15633,15 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
         if (/[?&]episode=/.test(url)) url = url.replace(/([?&])episode=\d+/i, "$1episode=" + episode);
         else url += "&episode=" + episode;
         var name = titleOf(info) || titleOf(row);
+        // Liftw URL is an HTML embed page, not a media stream.
+        // Mark it as an iframe so Lampa does not assign the page URL to <video>.
         var playerItem = {
           url: url,
+          stream: url,
           title: name,
           type: "iframe",
           video_type: "iframe",
+          iframe: true,
           source: "Liftw"
         };
         try {
@@ -15620,6 +15661,10 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
         if (current !== revision || destroyed) return;
         var list = rows(raw);
         if (!list.length) return component.empty("Liftw: нічого не знайдено");
+        // The API search can return broad/fuzzy matches. Keep only results
+        // matching the selected Lampa title (or its original title / IDs).
+        list = list.filter(function (row) { return titleMatches(row, movie, query); });
+        if (!list.length) return component.empty("Liftw: точного збігу не знайдено");
         component.reset();
         var seen = {};
         list.forEach(function (row) {
