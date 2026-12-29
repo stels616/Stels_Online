@@ -8,7 +8,7 @@
       : timeline.link(movie);
     return timeline.view(hash, link);
   }
-  var STELS_ONLINE_VERSION = "1.1.243",
+  var STELS_ONLINE_VERSION = "1.1.244",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -15562,8 +15562,12 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
   }
   
   function liftwSource(component, object) {
-    var request = new Lampa.Reguest(), revision = 0, destroyed = false;
+    var request = new Lampa.Reguest(), network = new Lampa.Reguest(), revision = 0, destroyed = false;
     var API = "https://api.liftw.ws", modalOpen = false;
+    var prox = component.proxy("liftw");
+    var results = [], info = null, base = "", seasons = [], select_title = "", choice_saved = false;
+    var choice = { season: 0, voice: 0, voice_name: "" };
+    var filter_items = { season: [], season_num: [], voice: [], voice_info: [] };
 
     function rows(raw) {
       if (Array.isArray(raw)) return raw;
@@ -15583,13 +15587,11 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
     function titleOf(row) {
       return String(row && (row.name || row.origin_name || row.title) || "Liftw");
     }
-    function esc(value) {
-      return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
-        return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c];
-      });
+    function norm(value) {
+      return String(value == null ? "" : value).toLowerCase().replace(/[^a-z0-9\u0400-\u04ff]+/g, "");
     }
-    function embedUrl(base, season, episode) {
-      var url = String(base || "");
+    function embedUrl(src, season, episode) {
+      var url = String(src || "");
       if (!url) return "";
       url = url.replace(/([?&])season=\d+/i, "$1season=" + season);
       url = url.replace(/([?&])episode=\d+/i, "$1episode=" + episode);
@@ -15614,141 +15616,364 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
       result.sort(function (a, b) { return a.season - b.season; });
       return result;
     }
-    function openEmbed(info, row, movie) {
-      var base = String(info && info.iframe_uri || "");
-      if (!base) return Lampa.Noty.show("Liftw: не вдалося отримати адресу плеєра");
+    function seasonData(number) {
+      for (var j = 0; j < seasons.length; j++) if (seasons[j].season === number) return seasons[j];
+      return null;
+    }
+    function originOf(url) {
+      var m = String(url || "").match(/^(https?:\/\/[^\/?#]+)/i);
+      return m ? m[1] : "";
+    }
+    function preview(url) {
+      return String(url || "").replace(/([?&](?:token|key|sig|signature|hash)[^=]*=)[^&]+/gi, "$1***").slice(0, 160);
+    }
 
-      var seasons = normalizeEpisodes(info);
-      var isSeries = seasons.length > 0;
-      var initialSeason = parseInt(object && object.season, 10);
-      if (!isFinite(initialSeason) || !seasons.some(function (s) { return s.season === initialSeason; }))
-        initialSeason = isSeries ? seasons[0].season : 1;
-      var selected = seasons.filter(function (s) { return s.season === initialSeason; })[0];
-      var initialEpisode = parseInt(object && object.episode, 10);
-      if (!isFinite(initialEpisode) || !selected || selected.episodes.indexOf(initialEpisode) < 0)
-        initialEpisode = selected ? selected.episodes[0] : 1;
-
-      var name = titleOf(info) || titleOf(row);
-      var root = $('<div class="stels-liftw-modal" style="width:100%;height:100%;min-height:70vh;background:#080808;color:#fff;display:flex;flex-direction:column;overflow:hidden"></div>');
-      var controls = $('<div class="stels-liftw-controls" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;background:#171717;flex-shrink:0"></div>');
-      if (isSeries) {
-        var seasonSelect = $('<label style="display:flex;align-items:center;gap:8px;font-size:16px">Сезон <select class="stels-liftw-season" style="min-width:100px;padding:8px 10px;border-radius:6px;background:#292929;color:#fff;border:1px solid #555"></select></label>');
-        seasons.forEach(function (s) {
-          seasonSelect.find("select").append('<option value="' + s.season + '"' + (s.season === initialSeason ? ' selected' : '') + '>' + s.season + '</option>');
-        });
-        var episodeSelect = $('<label style="display:flex;align-items:center;gap:8px;font-size:16px">Серія <select class="stels-liftw-episode" style="min-width:100px;padding:8px 10px;border-radius:6px;background:#292929;color:#fff;border:1px solid #555"></select></label>');
-        controls.append(seasonSelect).append(episodeSelect);
-        controls.append('<div style="font-size:13px;opacity:.65">Виберіть сезон та серію для відтворення</div>');
-      } else {
-        controls.append('<div style="font-size:15px;opacity:.8">Фільм · Liftw</div>');
+    // ---------- Пошук прямого відео у HTML сторінки плеєра ----------
+    function qualityOf(text, url) {
+      var m = String(text || "").match(/(?:\[|\b)(2160|1440|1080|720|576|480|360|240)p?\]?\s*$/i);
+      if (m) return parseInt(m[1], 10);
+      m = String(url || "").match(/[_\/\-.](2160|1440|1080|720|576|480|360|240)p?(?=[_\/\-.?]|$)/i);
+      return m ? parseInt(m[1], 10) : 0;
+    }
+    function extractFromHtml(html, pageUrl) {
+      var text = String(html || "").replace(/\\u0026/gi, "&").replace(/\\\//g, "/").replace(/&amp;/g, "&");
+      var extra = "", b64 = /atob\(\s*["']([A-Za-z0-9+\/=_-]{24,})["']\s*\)/g, bm, bc = 0;
+      while ((bm = b64.exec(text)) && bc++ < 3) {
+        try { extra += "\n" + atob(bm[1].replace(/-/g, "+").replace(/_/g, "/")); } catch (e) {}
       }
-      var frameWrap = $('<div class="stels-liftw-frame" style="position:relative;flex:1;min-height:60vh;background:#000"></div>');
+      text += extra;
+      var items = [], seen = {}, re = /(?:https?:)?\/\/[^\s"'<>\\()\[\]{}|^`]+?\.(?:m3u8|mp4)(?:\?[^\s"'<>\\()\[\]{}|^`]*)?/gi, m;
+      while ((m = re.exec(text))) {
+        var file = m[0];
+        try { file = component.fixLink(file, pageUrl); } catch (e) {}
+        if (!file || seen[file]) continue;
+        seen[file] = true;
+        var q = qualityOf(text.slice(Math.max(0, m.index - 24), m.index), file);
+        items.push({ file: file, quality: q, hls: /\.m3u8/i.test(file) });
+      }
+      var frames = [], fr = /<iframe[^>]+?(?:data-src|src)\s*=\s*["']([^"']+)["']/gi, fm;
+      while ((fm = fr.exec(text))) {
+        var link = fm[1];
+        if (!link || /^(about:|javascript:|data:)/i.test(link)) continue;
+        if (/google|doubleclick|yandex|facebook|twitter|metrika|adservice|youtube/i.test(link)) continue;
+        try { link = component.fixLink(link, pageUrl); } catch (e) {}
+        if (frames.indexOf(link) < 0) frames.push(link);
+      }
+      var hints = [], hr = /["'](?:file|src|url|hls|source|playlist)["']\s*:\s*["'](https?:[^"']{8,})["']/gi, hm;
+      while ((hm = hr.exec(text)) && hints.length < 6) hints.push(preview(hm[1]));
+      var fetches = [], ft = /(?:fetch|url)\s*[(:]\s*["']([^"']{4,120})["']/gi, fm2;
+      while ((fm2 = ft.exec(text)) && fetches.length < 6) fetches.push(preview(fm2[1]));
+      return { items: items, frames: frames, hints: hints, fetches: fetches, len: text.length };
+    }
+    function buildResult(found, pageUrl) {
+      var mp4 = found.items.filter(function (i) { return !i.hls && i.quality > 0; });
+      var pool = mp4.length ? mp4 : found.items;
+      pool = pool.slice().sort(function (a, b) { return b.quality - a.quality; });
+      var qualitys = false;
+      if (mp4.length > 1) {
+        qualitys = {};
+        pool.forEach(function (i) { var label = i.quality + "p"; if (!qualitys[label]) qualitys[label] = i.file; });
+      }
+      return { stream: pool[0].file, qualitys: qualitys, origin: originOf(pageUrl) };
+    }
+    function expandHls(res, done) {
+      if (res.qualitys || !/\.m3u8/i.test(res.stream)) return done(res);
+      network.clear();
+      network.timeout(10000);
+      network["native"](component.proxyLink(res.stream, prox, "", "enc2t"), function (str) {
+        try {
+          var list = component.parseM3U(str).filter(function (i) { return i.xstream && i.height > 0; });
+          if (list.length) {
+            list.sort(function (a, b) { return b.height - a.height; });
+            var map = {};
+            list.forEach(function (i) {
+              var label = i.height + "p";
+              if (!map[label]) map[label] = component.fixLink(i.link, res.stream);
+            });
+            res.qualitys = map;
+            res.stream = list[0] && map[list[0].height + "p"] || res.stream;
+          }
+        } catch (e) {}
+        done(res);
+      }, function () { done(res); }, false, { dataType: "text" });
+    }
+    function resolve(url, depth, trail, ok, fail) {
+      if (depth > 3 || trail.indexOf(url) >= 0) return fail("depth");
+      trail.push(url);
+      network.clear();
+      network.timeout(15000);
+      var origin = originOf(url);
+      var headers = Lampa.Platform.is("android") && origin ? { Origin: origin, Referer: origin + "/" } : {};
+      network["native"](component.proxyLink(url, prox, "", "enc2t"), function (html) {
+        if (destroyed) return;
+        var found = extractFromHtml(html, url);
+        var log = { url: preview(url), depth: depth, html_len: found.len, streams: found.items.length, frames: found.frames.slice(0, 3).map(preview), hints: found.hints, fetches: found.fetches };
+        if (!found.items.length) log.sample = String(html || "").slice(0, 600);
+        stelsLog("liftw-extract", log);
+        if (found.items.length) return expandHls(buildResult(found, url), ok);
+        if (found.frames.length) return resolve(found.frames[0], depth + 1, trail, ok, fail);
+        fail("no-stream");
+      }, function (a) {
+        stelsLog("liftw-extract-error", { url: preview(url), status: a && a.status, depth: depth });
+        fail("network");
+      }, false, { dataType: "text", headers: headers });
+    }
+    function getStream(element, call, error) {
+      if (element.stream) return call(element);
+      var url = element.season ? embedUrl(base, element.season, element.episode) : base;
+      element.embed = url;
+      resolve(url, 0, [], function (res) {
+        element.stream = res.stream;
+        element.qualitys = res.qualitys;
+        element.subtitles = false;
+        element.headers = Lampa.Platform.is("android") && res.origin ? { Origin: res.origin, Referer: res.origin + "/" } : null;
+        call(element);
+      }, function (reason) { error(reason); });
+    }
+
+    // ---------- Запасний варіант: iframe без шапки ----------
+    function openFrame(url, name) {
+      if (!url) return Lampa.Noty.show("Liftw: не вдалося отримати адресу плеєра");
+      var root = $('<div class="stels-liftw-modal" style="width:100%;background:#000;overflow:hidden;position:relative"></div>');
       var frame = document.createElement("iframe");
       frame.setAttribute("allow", "autoplay; fullscreen; encrypted-media; picture-in-picture");
       frame.setAttribute("allowfullscreen", "true");
       frame.setAttribute("referrerpolicy", "no-referrer-when-downgrade");
-      frame.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;background:#000";
-      frameWrap.append(frame);
-      root.append(controls).append(frameWrap);
-
-      function seasonData(number) {
-        for (var j = 0; j < seasons.length; j++) if (seasons[j].season === number) return seasons[j];
-        return null;
-      }
-      function updateEpisodes(season, preferred) {
-        var data = seasonData(season), select = root.find(".stels-liftw-episode");
-        select.empty();
-        if (!data) return 1;
-        data.episodes.forEach(function (ep) {
-          select.append('<option value="' + ep + '"' + (ep === preferred ? ' selected' : '') + '>' + ep + '</option>');
-        });
-        return data.episodes.indexOf(preferred) >= 0 ? preferred : data.episodes[0];
-      }
-      function loadEpisode(season, episode) {
-        frame.src = embedUrl(base, season, episode);
-      }
-      if (isSeries) {
-        initialEpisode = updateEpisodes(initialSeason, initialEpisode);
-        root.find(".stels-liftw-season").on("change", function () {
-          var season = parseInt(this.value, 10);
-          var episode = updateEpisodes(season, 0);
-          loadEpisode(season, episode);
-        });
-        root.find(".stels-liftw-episode").on("change", function () {
-          loadEpisode(parseInt(root.find(".stels-liftw-season").val(), 10), parseInt(this.value, 10));
-        });
-        loadEpisode(initialSeason, initialEpisode);
-      } else {
-        frame.src = base;
-      }
-
+      frame.style.cssText = "position:absolute;top:0;left:0;width:100%;height:100%;border:0;background:#000";
+      frame.src = url;
+      root.append(frame);
+      function fit() { root.css("height", window.innerHeight + "px"); }
       try {
         Lampa.Modal.open({
-          title: "Liftw — " + name,
+          title: "",
           html: root,
           size: "full",
           scroll_to_center: true,
           onBack: function () {
             try { frame.src = "about:blank"; } catch (err) {}
+            try { window.removeEventListener("resize", fit); } catch (err) {}
             modalOpen = false;
             try { Lampa.Modal.close(); } catch (err) {}
           }
         });
         modalOpen = true;
-        if (movie && Lampa.Favorite && Lampa.Favorite.add) {
-          try { Lampa.Favorite.add("history", movie, 100); } catch (err) {}
-        }
+        var modalEl = root.closest(".modal");
+        modalEl.addClass("stels-liftw-clean");
+        modalEl.find(".head-backward, .modal__head").remove();
+        modalEl.find(".scroll__content").css("max-height", "none");
+        fit();
+        window.addEventListener("resize", fit);
       } catch (err) {
         Lampa.Noty.show("Liftw: не вдалося відкрити вбудований плеєр");
       }
     }
-    function play(row, movie) {
-      var id = String(row && row.id || "");
-      if (!id) return Lampa.Noty.show("Liftw: немає ID контенту");
-      get(API + "/info/" + encodeURIComponent(id), function (raw) {
-        var info = raw && (raw.item || raw.data || raw) || {};
-        openEmbed(info, row, movie);
-      }, function () { Lampa.Noty.show("Liftw: помилка завантаження інформації"); });
+
+    // ---------- Фільтр і список серій ----------
+    function buildFilter() {
+      filter_items = { season: [], season_num: [], voice: [], voice_info: [] };
+      seasons.forEach(function (s) {
+        filter_items.season_num.push(String(s.season));
+        filter_items.season.push(Lampa.Lang.translate("torrent_serial_season") + " " + s.season);
+      });
+      if (!filter_items.season[choice.season]) choice.season = 0;
+      component.filter(filter_items, choice);
     }
+    function filtred() {
+      var list = [];
+      if (!seasons.length) {
+        list.push({ title: titleOf(info), quality: "", info: " / Liftw", season: 0, episode: 0, media: {} });
+        return list;
+      }
+      var data = seasonData(parseInt(filter_items.season_num[choice.season], 10));
+      if (!data) return list;
+      data.episodes.forEach(function (ep) {
+        list.push({ title: component.formatEpisodeTitle("" + data.season, "" + ep), quality: "", info: " / Liftw", season: "" + data.season, episode: "" + ep, media: {} });
+      });
+      return list;
+    }
+    function append(items) {
+      component.reset();
+      var viewed = Lampa.Storage.cache("online_view", 5000, []);
+      var last_episode = component.getLastEpisode(items);
+      try { component.rememberVoiceEpisodes(items, filter_items, choice, "append-items"); } catch (err) {}
+      items.forEach(function (element) {
+        if (element.season) element.translate_episode_end = last_episode;
+        var hash = Lampa.Utils.hash(element.season ? [element.season, element.season > 10 ? ":" : "", element.episode, object.movie.original_title].join("") : object.movie.original_title);
+        var view = stelsLinkedView(hash, object.movie, element);
+        var item = Lampa.Template.get("stels_online", element);
+        var hash_file = Lampa.Utils.hash(element.season ? [element.season, element.season > 10 ? ":" : "", element.episode, object.movie.original_title, "liftw"].join("") : object.movie.original_title + element.title);
+        element.timeline = view;
+        item.append(Lampa.Timeline.render(view));
+        if (Lampa.Timeline.details) item.find(".online__quality").append(Lampa.Timeline.details(view, " / "));
+        if (viewed.indexOf(hash_file) !== -1) item.append('<div class="torrent-item__viewed">' + Lampa.Template.get("icon_star", {}, true) + "</div>");
+        item.on("hover:enter", function () {
+          if (element.loading) return;
+          if (object.movie.id) Lampa.Favorite.add("history", object.movie, 100);
+          element.loading = true;
+          getStream(element, function (el) {
+            el.loading = false;
+            var first = {
+              url: component.getDefaultQuality(el.qualitys, el.stream),
+              quality: component.renameQualityMap(el.qualitys),
+              subtitles: el.subtitles,
+              timeline: el.timeline,
+              title: el.season ? el.title : select_title + (el.title == select_title ? "" : " / " + el.title)
+            };
+            if (el.headers) first.headers = el.headers;
+            Lampa.Player.play(first);
+            if (el.season && Lampa.Platform.version) {
+              var playlist = [];
+              items.forEach(function (elem) {
+                if (elem == el) playlist.push(first);
+                else {
+                  var cell = {
+                    url: function (call) {
+                      getStream(elem, function (e2) {
+                        cell.url = component.getDefaultQuality(e2.qualitys, e2.stream);
+                        cell.quality = component.renameQualityMap(e2.qualitys);
+                        cell.subtitles = e2.subtitles;
+                        if (e2.headers) cell.headers = e2.headers;
+                        call();
+                      }, function () { cell.url = ""; call(); });
+                    },
+                    timeline: elem.timeline,
+                    title: elem.title
+                  };
+                  playlist.push(cell);
+                }
+              });
+              Lampa.Player.playlist(playlist);
+            } else Lampa.Player.playlist([first]);
+            if (viewed.indexOf(hash_file) == -1) {
+              viewed.push(hash_file);
+              item.append('<div class="torrent-item__viewed">' + Lampa.Template.get("icon_star", {}, true) + "</div>");
+              Lampa.Storage.set("online_view", viewed);
+            }
+          }, function (reason) {
+            element.loading = false;
+            stelsLog("liftw-fallback-iframe", { reason: reason || "", embed: preview(element.embed) });
+            Lampa.Noty.show("Liftw: пряме відео не знайдено, відкриваю вбудований плеєр сайту");
+            openFrame(element.embed, element.title);
+          });
+        });
+        component.append(item);
+        component.contextmenu({
+          item: item,
+          view: view,
+          viewed: viewed,
+          hash_file: hash_file,
+          element: element,
+          file: function (call) {
+            getStream(element, function (el) { call({ file: el.stream, quality: el.qualitys }); }, function () {
+              Lampa.Noty.show(Lampa.Lang.translate("stels_online_nolink"));
+            });
+          }
+        });
+      });
+      component.start(true);
+    }
+    function openTitle(row) {
+      var id = String(row && row.id || "");
+      if (!id) return component.empty("Liftw: немає ID контенту");
+      var current = ++revision;
+      component.loading(true);
+      get(API + "/info/" + encodeURIComponent(id), function (raw) {
+        if (current !== revision || destroyed) return;
+        component.loading(false);
+        info = raw && (raw.item || raw.data || raw) || {};
+        base = String(info.iframe_uri || "");
+        seasons = normalizeEpisodes(info);
+        if (!base) return component.empty("Liftw: не вдалося отримати адресу плеєра");
+        if (!choice_saved && seasons.length) {
+          var want = parseInt(object && object.season, 10);
+          for (var i = 0; i < seasons.length; i++) if (seasons[i].season === want) choice.season = i;
+        }
+        buildFilter();
+        append(filtred());
+      }, function () {
+        if (current !== revision || destroyed) return;
+        component.loading(false);
+        component.empty("Liftw: помилка завантаження інформації");
+      });
+    }
+    function showResults() {
+      info = null;
+      component.reset();
+      results.forEach(function (row) {
+        var item = Lampa.Template.get("stels_online", {
+          title: titleOf(row),
+          year: row.year || "",
+          quality: row.quality || "",
+          poster: row.poster || "",
+          source: "Liftw"
+        });
+        item.on("hover:enter", function () { if (!destroyed) openTitle(row); });
+        component.append(item);
+      });
+      if (component.loading) component.loading(false);
+      component.start(true);
+    }
+    function pickBest(list, movie) {
+      var wanted = [movie.title, movie.original_title, movie.name, movie.original_name].map(norm).filter(Boolean);
+      var year = parseInt(String(movie.release_date || movie.first_air_date || "").slice(0, 4), 10);
+      var exact = list.filter(function (row) {
+        var names = [row.name, row.origin_name, row.title].map(norm).filter(Boolean);
+        return names.some(function (n) { return wanted.indexOf(n) >= 0; });
+      });
+      if (exact.length > 1 && isFinite(year)) {
+        var byYear = exact.filter(function (row) { return parseInt(row.year, 10) === year; });
+        if (byYear.length) exact = byYear;
+      }
+      return exact.length === 1 ? exact[0] : null;
+    }
+
     this.search = function (params) {
       var current = ++revision, movie = params && params.movie || {};
       var query = String(params && (params.search || params.title) || movie.title || movie.name || movie.original_title || movie.original_name || "").trim();
+      select_title = query;
       if (!query) return component.empty("Liftw: немає назви для пошуку");
       get(API + "/search?q=" + encodeURIComponent(query), function (raw) {
         if (current !== revision || destroyed) return;
-        var list = rows(raw);
-        if (!list.length) return component.empty("Liftw: нічого не знайдено");
-        component.reset();
-        var seen = {};
-        list.forEach(function (row) {
+        var list = rows(raw), seen = {};
+        results = list.filter(function (row) {
           var id = String(row && row.id || "");
-          if (!id || seen[id]) return;
+          if (!id || seen[id]) return false;
           seen[id] = true;
-          var item = {
-            title: titleOf(row),
-            year: row.year || "",
-            quality: row.quality || "",
-            poster: row.poster || "",
-            source: "Liftw"
-          };
-          var card = Lampa.Template.get("stels_online", item);
-          card.on("hover:enter", function () {
-            if (current === revision && !destroyed) play(row, movie);
-          });
-          component.append(card);
+          return true;
         });
-        if (!Object.keys(seen).length) component.empty("Liftw: нічого не знайдено");
-        else { if (component.loading) component.loading(false); component.start(true); }
+        if (!results.length) return component.empty("Liftw: нічого не знайдено");
+        var best = pickBest(results, movie);
+        if (best || results.length === 1) openTitle(best || results[0]);
+        else showResults();
       }, function () {
         if (current === revision && !destroyed) component.empty("Liftw: помилка пошуку");
       });
     };
-    this.extendChoice = function () {};
-    this.reset = function () {};
-    this.filter = function () {};
+    this.extendChoice = function (saved) {
+      Lampa.Arrays.extend(choice, saved, true);
+      choice_saved = true;
+    };
+    this.reset = function () {
+      choice = { season: 0, voice: 0, voice_name: "" };
+      if (info && results.length > 1) return showResults();
+      if (!info) return;
+      component.reset();
+      buildFilter();
+      append(filtred());
+      component.saveChoice(choice);
+    };
+    this.filter = function (type, a, b) {
+      if (!info) return;
+      choice[a.stype] = b.index;
+      component.reset();
+      buildFilter();
+      append(filtred());
+      component.saveChoice(choice);
+    };
     this.destroy = function () {
       destroyed = true; revision++;
       try { request.clear(); } catch (err) {}
+      try { network.clear(); } catch (err) {}
       try { if (modalOpen) Lampa.Modal.close(); } catch (err) {}
       modalOpen = false;
     };
