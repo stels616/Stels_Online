@@ -8,7 +8,7 @@
       : timeline.link(movie);
     return timeline.view(hash, link);
   }
-  var STELS_ONLINE_VERSION = "1.1.242",
+  var STELS_ONLINE_VERSION = "1.1.243",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -15563,7 +15563,8 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
   
   function liftwSource(component, object) {
     var request = new Lampa.Reguest(), revision = 0, destroyed = false;
-    var API = "https://api.liftw.ws";
+    var API = "https://api.liftw.ws", modalOpen = false;
+
     function rows(raw) {
       if (Array.isArray(raw)) return raw;
       if (raw && Array.isArray(raw.data)) return raw.data;
@@ -15582,38 +15583,131 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
     function titleOf(row) {
       return String(row && (row.name || row.origin_name || row.title) || "Liftw");
     }
+    function esc(value) {
+      return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
+        return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c];
+      });
+    }
+    function embedUrl(base, season, episode) {
+      var url = String(base || "");
+      if (!url) return "";
+      url = url.replace(/([?&])season=\d+/i, "$1season=" + season);
+      url = url.replace(/([?&])episode=\d+/i, "$1episode=" + episode);
+      if (!/[?&]season=/i.test(url)) url += (url.indexOf("?") >= 0 ? "&" : "?") + "season=" + season;
+      if (!/[?&]episode=/i.test(url)) url += "&episode=" + episode;
+      return url;
+    }
+    function normalizeEpisodes(raw) {
+      var result = [], source = raw && (raw.episodes || raw.seasons);
+      if (!source || typeof source !== "object") return result;
+      Object.keys(source).forEach(function (key) {
+        var season = parseInt(key, 10), list = source[key];
+        if (!isFinite(season) || !Array.isArray(list)) return;
+        var episodes = [];
+        list.forEach(function (value) {
+          var episode = parseInt(value && typeof value === "object" ? (value.episode || value.number || value.id) : value, 10);
+          if (isFinite(episode) && episodes.indexOf(episode) < 0) episodes.push(episode);
+        });
+        episodes.sort(function (a, b) { return a - b; });
+        if (episodes.length) result.push({ season: season, episodes: episodes });
+      });
+      result.sort(function (a, b) { return a.season - b.season; });
+      return result;
+    }
+    function openEmbed(info, row, movie) {
+      var base = String(info && info.iframe_uri || "");
+      if (!base) return Lampa.Noty.show("Liftw: не вдалося отримати адресу плеєра");
+
+      var seasons = normalizeEpisodes(info);
+      var isSeries = seasons.length > 0;
+      var initialSeason = parseInt(object && object.season, 10);
+      if (!isFinite(initialSeason) || !seasons.some(function (s) { return s.season === initialSeason; }))
+        initialSeason = isSeries ? seasons[0].season : 1;
+      var selected = seasons.filter(function (s) { return s.season === initialSeason; })[0];
+      var initialEpisode = parseInt(object && object.episode, 10);
+      if (!isFinite(initialEpisode) || !selected || selected.episodes.indexOf(initialEpisode) < 0)
+        initialEpisode = selected ? selected.episodes[0] : 1;
+
+      var name = titleOf(info) || titleOf(row);
+      var root = $('<div class="stels-liftw-modal" style="width:100%;height:100%;min-height:70vh;background:#080808;color:#fff;display:flex;flex-direction:column;overflow:hidden"></div>');
+      var controls = $('<div class="stels-liftw-controls" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;background:#171717;flex-shrink:0"></div>');
+      if (isSeries) {
+        var seasonSelect = $('<label style="display:flex;align-items:center;gap:8px;font-size:16px">Сезон <select class="stels-liftw-season" style="min-width:100px;padding:8px 10px;border-radius:6px;background:#292929;color:#fff;border:1px solid #555"></select></label>');
+        seasons.forEach(function (s) {
+          seasonSelect.find("select").append('<option value="' + s.season + '"' + (s.season === initialSeason ? ' selected' : '') + '>' + s.season + '</option>');
+        });
+        var episodeSelect = $('<label style="display:flex;align-items:center;gap:8px;font-size:16px">Серія <select class="stels-liftw-episode" style="min-width:100px;padding:8px 10px;border-radius:6px;background:#292929;color:#fff;border:1px solid #555"></select></label>');
+        controls.append(seasonSelect).append(episodeSelect);
+        controls.append('<div style="font-size:13px;opacity:.65">Виберіть сезон та серію для відтворення</div>');
+      } else {
+        controls.append('<div style="font-size:15px;opacity:.8">Фільм · Liftw</div>');
+      }
+      var frameWrap = $('<div class="stels-liftw-frame" style="position:relative;flex:1;min-height:60vh;background:#000"></div>');
+      var frame = document.createElement("iframe");
+      frame.setAttribute("allow", "autoplay; fullscreen; encrypted-media; picture-in-picture");
+      frame.setAttribute("allowfullscreen", "true");
+      frame.setAttribute("referrerpolicy", "no-referrer-when-downgrade");
+      frame.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;background:#000";
+      frameWrap.append(frame);
+      root.append(controls).append(frameWrap);
+
+      function seasonData(number) {
+        for (var j = 0; j < seasons.length; j++) if (seasons[j].season === number) return seasons[j];
+        return null;
+      }
+      function updateEpisodes(season, preferred) {
+        var data = seasonData(season), select = root.find(".stels-liftw-episode");
+        select.empty();
+        if (!data) return 1;
+        data.episodes.forEach(function (ep) {
+          select.append('<option value="' + ep + '"' + (ep === preferred ? ' selected' : '') + '>' + ep + '</option>');
+        });
+        return data.episodes.indexOf(preferred) >= 0 ? preferred : data.episodes[0];
+      }
+      function loadEpisode(season, episode) {
+        frame.src = embedUrl(base, season, episode);
+      }
+      if (isSeries) {
+        initialEpisode = updateEpisodes(initialSeason, initialEpisode);
+        root.find(".stels-liftw-season").on("change", function () {
+          var season = parseInt(this.value, 10);
+          var episode = updateEpisodes(season, 0);
+          loadEpisode(season, episode);
+        });
+        root.find(".stels-liftw-episode").on("change", function () {
+          loadEpisode(parseInt(root.find(".stels-liftw-season").val(), 10), parseInt(this.value, 10));
+        });
+        loadEpisode(initialSeason, initialEpisode);
+      } else {
+        frame.src = base;
+      }
+
+      try {
+        Lampa.Modal.open({
+          title: "Liftw — " + name,
+          html: root,
+          size: "full",
+          scroll_to_center: true,
+          onBack: function () {
+            try { frame.src = "about:blank"; } catch (err) {}
+            modalOpen = false;
+            try { Lampa.Modal.close(); } catch (err) {}
+          }
+        });
+        modalOpen = true;
+        if (movie && Lampa.Favorite && Lampa.Favorite.add) {
+          try { Lampa.Favorite.add("history", movie, 100); } catch (err) {}
+        }
+      } catch (err) {
+        Lampa.Noty.show("Liftw: не вдалося відкрити вбудований плеєр");
+      }
+    }
     function play(row, movie) {
       var id = String(row && row.id || "");
       if (!id) return Lampa.Noty.show("Liftw: немає ID контенту");
       get(API + "/info/" + encodeURIComponent(id), function (raw) {
         var info = raw && (raw.item || raw.data || raw) || {};
-        var url = String(info.iframe_uri || "");
-        if (!url) return Lampa.Noty.show("Liftw: не вдалося отримати адресу плеєра");
-        var season = parseInt(object && object.season || 1, 10) || 1;
-        var episode = parseInt(object && object.episode || 1, 10) || 1;
-        if (/[?&]season=/.test(url)) url = url.replace(/([?&])season=\d+/i, "$1season=" + season);
-        else url += (url.indexOf("?") >= 0 ? "&" : "?") + "season=" + season;
-        if (/[?&]episode=/.test(url)) url = url.replace(/([?&])episode=\d+/i, "$1episode=" + episode);
-        else url += "&episode=" + episode;
-        var name = titleOf(info) || titleOf(row);
-        // Liftw URL is an HTML embed page, not a media stream.
-        // Mark it as an iframe so Lampa does not assign the page URL to <video>.
-        var playerItem = {
-          url: url,
-          stream: url,
-          title: name,
-          type: "iframe",
-          video_type: "iframe",
-          iframe: true,
-          source: "Liftw"
-        };
-        try {
-          Lampa.Player.play(playerItem);
-          Lampa.Player.playlist([playerItem]);
-          if (movie && Lampa.Favorite && Lampa.Favorite.add) Lampa.Favorite.add("history", movie, 100);
-        } catch (err) {
-          Lampa.Noty.show("Liftw: не вдалося відкрити плеєр");
-        }
+        openEmbed(info, row, movie);
       }, function () { Lampa.Noty.show("Liftw: помилка завантаження інформації"); });
     }
     this.search = function (params) {
@@ -15655,6 +15749,8 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
     this.destroy = function () {
       destroyed = true; revision++;
       try { request.clear(); } catch (err) {}
+      try { if (modalOpen) Lampa.Modal.close(); } catch (err) {}
+      modalOpen = false;
     };
   }
 function stelsUakSource(e, t, i) {
