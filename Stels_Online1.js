@@ -8,7 +8,7 @@
       : timeline.link(movie);
     return timeline.view(hash, link);
   }
-  var STELS_ONLINE_VERSION = "1.1.244",
+  var STELS_ONLINE_VERSION = "1.1.245",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -15642,14 +15642,14 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
         try { extra += "\n" + atob(bm[1].replace(/-/g, "+").replace(/_/g, "/")); } catch (e) {}
       }
       text += extra;
-      var items = [], seen = {}, re = /(?:https?:)?\/\/[^\s"'<>\\()\[\]{}|^`]+?\.(?:m3u8|mp4)(?:\?[^\s"'<>\\()\[\]{}|^`]*)?/gi, m;
+      var items = [], seen = {}, re = /(?:https?:)?\/\/[^\s"'<>\\()\[\]{}|^`]+?\.(?:m3u8|mp4|mpd)(?:\?[^\s"'<>\\()\[\]{}|^`]*)?/gi, m;
       while ((m = re.exec(text))) {
         var file = m[0];
         try { file = component.fixLink(file, pageUrl); } catch (e) {}
         if (!file || seen[file]) continue;
         seen[file] = true;
         var q = qualityOf(text.slice(Math.max(0, m.index - 24), m.index), file);
-        items.push({ file: file, quality: q, hls: /\.m3u8/i.test(file) });
+        items.push({ file: file, quality: q, hls: /\.m3u8/i.test(file), dash: /\.mpd(?:[?#]|$)/i.test(file) });
       }
       var frames = [], fr = /<iframe[^>]+?(?:data-src|src)\s*=\s*["']([^"']+)["']/gi, fm;
       while ((fm = fr.exec(text))) {
@@ -15667,7 +15667,8 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
     }
     function buildResult(found, pageUrl) {
       var mp4 = found.items.filter(function (i) { return !i.hls && i.quality > 0; });
-      var pool = mp4.length ? mp4 : found.items;
+      var dash = found.items.filter(function (i) { return i.dash; });
+      var pool = mp4.length ? mp4 : (dash.length ? dash : found.items);
       pool = pool.slice().sort(function (a, b) { return b.quality - a.quality; });
       var qualitys = false;
       if (mp4.length > 1) {
