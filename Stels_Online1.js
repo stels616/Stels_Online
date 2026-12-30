@@ -8,7 +8,7 @@
       : timeline.link(movie);
     return timeline.view(hash, link);
   }
-  var STELS_ONLINE_VERSION = "1.1.249",
+  var STELS_ONLINE_VERSION = "1.1.250",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -16595,42 +16595,49 @@ function stelsUakSource(e, t, i) {
   }
   // Ashdi/apx proxy TRUNCATES non-Range GETs to the first 524289 bytes (broken TS).
   // Native Chrome works because it sends Range: bytes=0- and gets 206 with the full body.
-  // Force Range on every fragment request; keep a small assembly path only if still short.
+  // HLS.js XhrLoader only emits Range when ctx.rangeStart/rangeEnd are set — ctx.headers is ignored.
+  // Force a wide open-ended Range so every fragment arrives complete and TS-aligned.
   function uaCompleteLoader(Base,active,quality){
     return function AshdiLoader(config){
       var loader=new Base(config),load=loader.load,abort=loader.abort,destroy=loader.destroy;
-      var pending=null,stopped=false;
-      function cancel(){
-        stopped=true;
-        var req=pending;pending=null;
-        if(req)try{req.abort();}catch(ignore){}
-      }
+      var stopped=false;
+      // Also inject via xhrSetup in case a custom base loader ignores rangeStart/End.
+      var prevXhr=config&&config.xhrSetup;
+      if(config)config.xhrSetup=function(xhr,url){
+        try{
+          if(typeof prevXhr==="function")prevXhr(xhr,url);
+        }catch(ignore){}
+        try{
+          // Only for segment/media requests; playlists stay untouched.
+          if(url&&/\.ts(\?|$)/i.test(url)){
+            xhr.setRequestHeader("Range","bytes=0-");
+          }
+        }catch(ignore){}
+      };
       loader.abort=function(){
-        cancel();
+        stopped=true;
         if(abort)return abort.apply(loader,arguments);
       };
       loader.destroy=function(){
-        cancel();
+        stopped=true;
         if(destroy)return destroy.apply(loader,arguments);
       };
       loader.load=function(ctx,options,callbacks){
-        if(!active()||ctx.part||ctx.responseType!=="arraybuffer"||
-           (ctx.frag&&ctx.frag.sn==="initSegment")||!/^https?:/i.test(ctx.url))
-          return load.apply(loader,arguments);
-
-        // Already a ranged request from HLS.js — leave alone.
-        if((ctx.rangeEnd!=null&&ctx.rangeEnd>0)||(ctx.rangeStart!=null&&ctx.rangeStart>0))
+        if(!active()||!ctx||ctx.part||ctx.responseType!=="arraybuffer"||
+           (ctx.frag&&ctx.frag.sn==="initSegment")||!/^https?:/i.test(ctx.url||""))
           return load.apply(loader,arguments);
 
         var sn=ctx.frag&&ctx.frag.sn,started=Date.now(),done=false;
-        var headers=Object.assign({},ctx.headers||{});
-        // Critical: without this the apx proxy returns only the first 512KiB+1.
-        if(!Object.keys(headers).some(function(k){return /^range$/i.test(k);}))
-          headers["Range"]="bytes=0-";
+        // HLS.js XhrLoader: if rangeEnd is set it sends Range: bytes=start-(end-1).
+        // Use a wide upper bound so the proxy returns the full segment via 206.
+        var rangedCtx=Object.assign({},ctx);
+        if(rangedCtx.rangeStart==null||rangedCtx.rangeStart===0){
+          rangedCtx.rangeStart=0;
+          if(rangedCtx.rangeEnd==null||rangedCtx.rangeEnd<=0)
+            rangedCtx.rangeEnd=50*1024*1024; // 50 MiB > any realistic TS segment
+        }
 
-        var rangedCtx=Object.assign({},ctx,{headers:headers});
         var cb=Object.assign({},callbacks);
-
         cb.onSuccess=function(response,stats,c,net){
           if(stopped||done)return;
           done=true;
@@ -16638,15 +16645,33 @@ function stelsUakSource(e, t, i) {
           try{
             stelsLog("ashdi-frag-range",{
               quality:quality,sn:sn,bytes:n,ms:Date.now()-started,
-              mod188:n%188,url:(ctx.url||"").slice(0,100)
+              mod188:n%188,
+              truncated:n===524289,
+              url:(ctx.url||"").slice(0,120)
             });
           }catch(ignore){}
-          // If proxy still truncated (rare), fall through with what we have rather than fail.
+          // Still truncated? One more attempt with explicit XHR Range (some loaders strip rangeEnd).
+          if(n===524289&&!ctx.__stelsRangeRetry){
+            try{
+              var retryCtx=Object.assign({},ctx,{__stelsRangeRetry:true,rangeStart:0,rangeEnd:50*1024*1024});
+              var headers=Object.assign({},retryCtx.headers||{});
+              headers["Range"]="bytes=0-";
+              retryCtx.headers=headers;
+              return load.call(loader,retryCtx,options,{
+                onSuccess:function(r2,s2,c2,n2){
+                  var d2=r2&&r2.data,n2b=d2&&d2.byteLength||0;
+                  try{stelsLog("ashdi-frag-range-retry",{quality:quality,sn:sn,bytes:n2b,mod188:n2b%188});}catch(ignore){}
+                  return callbacks.onSuccess.apply(callbacks,arguments);
+                },
+                onError:function(){return callbacks.onSuccess.apply(callbacks,[response,stats,c,net]);},
+                onProgress:callbacks.onProgress
+              });
+            }catch(ignore){}
+          }
           return callbacks.onSuccess.apply(callbacks,arguments);
         };
         cb.onError=function(){
           if(stopped||done)return;
-          // Retry once without custom header path via Base defaults.
           done=true;
           try{stelsLog("ashdi-frag-range-error",{quality:quality,sn:sn,url:(ctx.url||"").slice(0,100)});}catch(ignore){}
           return callbacks.onError.apply(callbacks,arguments);
@@ -16655,7 +16680,6 @@ function stelsUakSource(e, t, i) {
           if(stopped)return;
           return callbacks.onProgress.apply(callbacks,arguments);
         };
-
         return load.call(loader,rangedCtx,options,cb);
       };
       return loader;
