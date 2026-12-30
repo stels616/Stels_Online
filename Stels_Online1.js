@@ -8,7 +8,7 @@
       : timeline.link(movie);
     return timeline.view(hash, link);
   }
-  var STELS_ONLINE_VERSION = "1.1.250",
+  var STELS_ONLINE_VERSION = "1.1.246",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -16588,106 +16588,176 @@ function stelsUakSource(e, t, i) {
     try{stelsVhInstallHlsHook();}catch(ignore){}
   }
   function uaAacEnabled(){
-    // Default OFF: Ashdi often ships HE-AAC (mp4a.40.5). Forcing LC (40.2) causes
-    // decode stalls that look like a slideshow even with a healthy buffer.
-    try{var value=Lampa.Storage.get("stels_online_ashdi_aac_lc",false);return value===true||value===1||value==="true"||value==="1";}
-    catch(ignore){return false;}
+    try{var value=Lampa.Storage.get("stels_online_ashdi_aac_lc",true);return value===true||value===1||value==="true"||value==="1";}
+    catch(ignore){return true;}
   }
-  // Ashdi/apx proxy TRUNCATES non-Range GETs to the first 524289 bytes (broken TS).
-  // Native Chrome works because it sends Range: bytes=0- and gets 206 with the full body.
-  // HLS.js XhrLoader only emits Range when ctx.rangeStart/rangeEnd are set — ctx.headers is ignored.
-  // Force a wide open-ended Range so every fragment arrives complete and TS-aligned.
+  // Ashdi VOD may return only bytes 0..524288. Assemble BEFORE the demuxer
+  // receives either progress or success. Leave HLS byte-range playlists alone.
   function uaCompleteLoader(Base,active,quality){
     return function AshdiLoader(config){
       var loader=new Base(config),load=loader.load,abort=loader.abort,destroy=loader.destroy;
-      var stopped=false;
-      // Also inject via xhrSetup in case a custom base loader ignores rangeStart/End.
-      var prevXhr=config&&config.xhrSetup;
-      if(config)config.xhrSetup=function(xhr,url){
-        try{
-          if(typeof prevXhr==="function")prevXhr(xhr,url);
-        }catch(ignore){}
-        try{
-          // Only for segment/media requests; playlists stay untouched.
-          if(url&&/\.ts(\?|$)/i.test(url)){
-            xhr.setRequestHeader("Range","bytes=0-");
-          }
-        }catch(ignore){}
-      };
-      loader.abort=function(){
+      var pending=null,stopped=false,abortNotice=null;
+      function cancel(){
         stopped=true;
+        var req=pending;pending=null;
+        if(req)try{req.abort();}catch(ignore){}
+      }
+      loader.abort=function(){
+        var notice=abortNotice;abortNotice=null;
+        cancel();
+        if(notice){notice();return;}
         if(abort)return abort.apply(loader,arguments);
       };
       loader.destroy=function(){
-        stopped=true;
+        abortNotice=null;cancel();
         if(destroy)return destroy.apply(loader,arguments);
       };
       loader.load=function(ctx,options,callbacks){
-        if(!active()||!ctx||ctx.part||ctx.responseType!=="arraybuffer"||
-           (ctx.frag&&ctx.frag.sn==="initSegment")||!/^https?:/i.test(ctx.url||""))
+        if(!active()||ctx.rangeEnd>0||ctx.rangeStart>0||ctx.part||ctx.responseType!=="arraybuffer"||
+           (ctx.frag&&ctx.frag.sn==="initSegment")||!/^https?:/i.test(ctx.url))
           return load.apply(loader,arguments);
-
-        var sn=ctx.frag&&ctx.frag.sn,started=Date.now(),done=false;
-        // HLS.js XhrLoader: if rangeEnd is set it sends Range: bytes=start-(end-1).
-        // Use a wide upper bound so the proxy returns the full segment via 206.
-        var rangedCtx=Object.assign({},ctx);
-        if(rangedCtx.rangeStart==null||rangedCtx.rangeStart===0){
-          rangedCtx.rangeStart=0;
-          if(rangedCtx.rangeEnd==null||rangedCtx.rangeEnd<=0)
-            rangedCtx.rangeEnd=50*1024*1024; // 50 MiB > any realistic TS segment
+        var cap=524289,limit=16*1024*1024,blocked=false,streamed=false;
+        var cb=Object.assign({},callbacks),sn=ctx.frag&&ctx.frag.sn;
+        function header(net,name){
+          try{return net.getResponseHeader?net.getResponseHeader(name):net.headers.get(name);}catch(ignore){return null;}
         }
-
-        var cb=Object.assign({},callbacks);
-        cb.onSuccess=function(response,stats,c,net){
-          if(stopped||done)return;
-          done=true;
-          var data=response&&response.data,n=data&&data.byteLength||0;
-          try{
-            stelsLog("ashdi-frag-range",{
-              quality:quality,sn:sn,bytes:n,ms:Date.now()-started,
-              mod188:n%188,
-              truncated:n===524289,
-              url:(ctx.url||"").slice(0,120)
-            });
-          }catch(ignore){}
-          // Still truncated? One more attempt with explicit XHR Range (some loaders strip rangeEnd).
-          if(n===524289&&!ctx.__stelsRangeRetry){
-            try{
-              var retryCtx=Object.assign({},ctx,{__stelsRangeRetry:true,rangeStart:0,rangeEnd:50*1024*1024});
-              var headers=Object.assign({},retryCtx.headers||{});
-              headers["Range"]="bytes=0-";
-              retryCtx.headers=headers;
-              return load.call(loader,retryCtx,options,{
-                onSuccess:function(r2,s2,c2,n2){
-                  var d2=r2&&r2.data,n2b=d2&&d2.byteLength||0;
-                  try{stelsLog("ashdi-frag-range-retry",{quality:quality,sn:sn,bytes:n2b,mod188:n2b%188});}catch(ignore){}
-                  return callbacks.onSuccess.apply(callbacks,arguments);
-                },
-                onError:function(){return callbacks.onSuccess.apply(callbacks,[response,stats,c,net]);},
-                onProgress:callbacks.onProgress
-              });
-            }catch(ignore){}
-          }
-          return callbacks.onSuccess.apply(callbacks,arguments);
-        };
-        cb.onError=function(){
-          if(stopped||done)return;
-          done=true;
-          try{stelsLog("ashdi-frag-range-error",{quality:quality,sn:sn,url:(ctx.url||"").slice(0,100)});}catch(ignore){}
-          return callbacks.onError.apply(callbacks,arguments);
-        };
-        if(callbacks.onProgress)cb.onProgress=function(){
+        function range(net){
+          var m=/^bytes\s+(\d+)-(\d+)\/(\d+|\*)/i.exec(header(net,"Content-Range")||"");
+          return m?{start:+m[1],end:+m[2],total:+m[3]||0}:null;
+        }
+        function ts(b){return b[0]===71&&b[188]===71&&b[376]===71;}
+        function partial(data,net){
+          if(!data||!data.byteLength)return false;
+          var r=range(net);
+          if(r&&r.start===0&&r.total>data.byteLength)return true;
+          return data.byteLength===cap&&(ts(new Uint8Array(data))||
+             !!(ctx.frag&&ctx.frag.encrypted)||/\.ts(?:[?#]|$)/i.test(ctx.url));
+        }
+        if(callbacks.onProgress)cb.onProgress=function(stats,c,data,net){
           if(stopped)return;
+          if(data&&data.byteLength){
+            if(!streamed&&partial(data,net)){blocked=true;return;}
+            streamed=true;
+          }
           return callbacks.onProgress.apply(callbacks,arguments);
         };
-        return load.call(loader,rangedCtx,options,cb);
+        cb.onSuccess=function(response,stats,c,net){
+          if(stopped)return;
+          if(streamed||!partial(response.data,net)){
+            if(blocked&&callbacks.onProgress)callbacks.onProgress(stats,c,response.data,net);
+            return callbacks.onSuccess.apply(callbacks,arguments);
+          }
+          var first=new Uint8Array(response.data),bytes=first,r=range(net),total=r?r.total:0;
+          var checkTS=ts(first),started=Date.now(),requests=0,retried=false,done=false;
+          var etag=header(net,"ETag"),lastCode=0;
+          function report(state){
+            stelsLog("ashdi-range",{quality:quality,sn:sn,state:state,initial:first.length,bytes:bytes.length,
+              total:total,ts:checkTS,http:net&&net.status,rangeHttp:lastCode,requests:requests,ms:Date.now()-started});
+          }
+          function fail(reason){
+            if(done||stopped)return;
+            done=true;pending=null;abortNotice=null;
+            report(reason);
+            callbacks.onError({code:lastCode>=400?lastCode:0,text:"Incomplete Ashdi fragment: "+reason},c,net,stats);
+          }
+          function finish(){
+            if(stopped||done)return;
+            if(total&&bytes.length!==total)return fail("size");
+            if(checkTS&&(bytes.length%188||bytes[bytes.length-188]!==71))return fail("ts-boundary");
+            done=true;pending=null;abortNotice=null;
+            stats.loaded=stats.total=bytes.length;
+            var elapsed=Date.now()-started;
+            if(stats.loading&&stats.loading.end)stats.loading.end+=elapsed;
+            if(stats.tload)stats.tload+=elapsed;
+            report("complete");
+            var out=Object.assign({},response,{data:bytes.buffer});
+            if(blocked&&callbacks.onProgress)callbacks.onProgress(stats,c,out.data,net);
+            if(!stopped)callbacks.onSuccess(out,stats,c,net);
+          }
+          abortNotice=function(){
+            if(done)return;
+            done=true;stats.aborted=true;
+            if(callbacks.onAbort)callbacks.onAbort(stats,c,net);
+          };
+          function equal(b,offset,len){
+            if(b.length<len)return false;
+            for(var j=0;j<len;j++)if(bytes[offset+j]!==b[j])return false;
+            return true;
+          }
+          function read(full){
+            if(done||stopped)return;
+            if(!active())return loader.abort();
+            var left=24000-(Date.now()-started);
+            if(left<=0||++requests>34||total>limit||bytes.length>=limit)return fail("limit");
+            var overlap=full?0:Math.min(512,bytes.length),offset=full?0:bytes.length-overlap;
+            var req;
+            function retry(reason){
+              if(done||stopped||pending!==req)return;
+              pending=null;
+              if(retried)return fail(reason);
+              retried=true;read(true);
+            }
+            try{
+              req=pending=new XMLHttpRequest();
+              req.open("GET",ctx.url,true);
+              req.responseType="arraybuffer";req.timeout=Math.min(9000,left);
+              // Do not set withCredentials: segment proxies respond with ACAO:* which
+              // browsers reject when credentials mode is include (fragLoadError / 403).
+              req.withCredentials=false;
+              Object.keys(ctx.headers||{}).forEach(function(k){
+                if(!/^(range|if-range)$/i.test(k))req.setRequestHeader(k,ctx.headers[k]);
+              });
+              req.setRequestHeader("Range","bytes="+offset+"-"+(total?total-1:full?limit-1:""));
+              req.onerror=function(){retry("network");};
+              req.ontimeout=function(){retry("timeout");};
+              req.onprogress=function(e){if(e.loaded>limit&&pending===req){fail("oversize");req.abort();}};
+              req.onload=function(){
+                if(done||stopped||pending!==req)return;
+                if(!active())return loader.abort();
+                lastCode=req.status;
+                if((lastCode!==206&&lastCode!==200)||!req.response)return retry("http");
+                var b=new Uint8Array(req.response),part=range(req),tag=header(req,"ETag");
+                if(etag&&tag&&etag!==tag)return fail("changed");
+                if(part){
+                  if(part.end-part.start+1!==b.length||(total&&part.total&&total!==part.total))return retry("range");
+                  total=part.total||total;
+                }
+                if(b.length>limit||total>limit)return fail("oversize");
+                if((part&&part.start===0)||(!part&&equal(b,0,bytes.length))){
+                  if(b.length<=bytes.length||!equal(b,0,bytes.length))return retry("repeated-prefix");
+                  bytes=b;
+                }else{
+                  if(full||(part&&part.start!==offset)||b.length<=overlap||!equal(b,offset,overlap))return retry("overlap");
+                  if(offset+b.length>limit)return fail("oversize");
+                  var combined=new Uint8Array(offset+b.length);
+                  combined.set(bytes);combined.set(b,offset);bytes=combined;
+                }
+                pending=null;
+                if(total?bytes.length<total:b.length===cap)return read(false);
+                finish();
+              };
+              req.send();
+            }catch(err){if(req)retry("request");else fail("xhr");}
+          }
+          report("partial");
+          read(false);
+        };
+        return load.call(loader,ctx,options,cb);
       };
       return loader;
     };
   }
   function uaNeedsRangeRepair(url){
-    // Always install the Range-forcing loader for Ashdi sessions.
-    return true;
+    // Old ashdi.vip hosts sometimes truncated TS to 512KiB; proxied masters already rewrite
+    // segments through films.aartzz / apx and return complete small files — range-repair
+    // only causes fragLoadError / 403 / stuttering on those paths.
+    try{
+      var u=String(url||"");
+      if(!u)return false;
+      if(/films\.aartzz\.pp\.ua|apx\.lme\.isroot\.in|isroot\.in\/destination/i.test(u))return false;
+      if(/[?&](?:cdn=ashdi|cors=1)/i.test(u)&&/master\.m3u8/i.test(u))return false;
+      return /(?:^|\.)ashdi\.vip\//i.test(u)||/ashdi\.vip\//i.test(u);
+    }catch(e){return false;}
   }
   function uaHlsSession(h,url,events){
     if(h.__stelsAshdi)h.__stelsAshdi.close();
@@ -16793,9 +16863,10 @@ function stelsUakSource(e, t, i) {
             var ahead=0;
             try{ahead=aheadOf(target.buffered,time)||0;}catch(ignore){}
             var down=index===0&&h.autoLevelEnabled&&h.currentLevel>0;
-            // Only log. Seeking / downswitching during a decode hiccup creates slideshow.
-            stelsLog("ashdi-frame-stall",{quality:requested,time:time,frames:count,ahead:ahead,level:h.currentLevel,action:"observe"});
+            stelsLog("ashdi-frame-stall",{quality:requested,time:time,frames:count,ahead:ahead,level:h.currentLevel,action:down?"lower-auto":"observe"});
             snapshot("stall");
+            if(down)h.nextAutoLevel=h.currentLevel-1;
+            if(ahead<0.15&&Math.abs(time-lastTime)<0.08)crossGap(target,time);
           }
         }
         if(!idle&&now-lastReport>=5000)snapshot("periodic");
@@ -16845,7 +16916,7 @@ function stelsUakSource(e, t, i) {
           if(start<=time&&end>time+0.15)return false;
           if(start<=time)continue;
           var gap=start-time;
-          if(gap>6||end-start<0.25||gap<0.2)return false;
+          if(gap>6||end-start<0.25)return false;
           if(refillTimer)return true;
           if(gap>0.35){
             // Retry only a confirmed missing range without resetting the media element.
@@ -16893,8 +16964,11 @@ function stelsUakSource(e, t, i) {
             if(ranges.end(j)>at)ahead=ranges.end(j)-at;
           }
           stelsLog("ashdi-wait",{time:at,buffer:ahead,gap:gap,ready:media.readyState,level:h.currentLevel});
-          // Do not seek across tiny gaps or downswitch — both cause slideshow freezes.
+          if(crossGap(media,at))return;
           snapshot("waiting");
+          if(ahead<0.15&&index===0&&h.autoLevelEnabled&&h.currentLevel>0){
+            h.nextAutoLevel=h.currentLevel-1;
+          }
         }catch(ignore){}
       },950);
     }
@@ -16909,14 +16983,10 @@ function stelsUakSource(e, t, i) {
     stelsLog("ashdi-stream-selected",{quality:requested,mode:index>0?"variant":"adaptive",rangeRepair:needRepair,url_host:(function(){try{return new URL(url).host;}catch(e){return"";}})()});
     if(index===0&&"startLevel" in h.config)tune("startLevel",0);
     // Bound the amount of old video held by MSE on long VOD sessions.
-    if("maxBufferLength" in h.config)tune("maxBufferLength",60);
-    if("maxMaxBufferLength" in h.config)tune("maxMaxBufferLength",120);
+    if("maxBufferLength" in h.config)tune("maxBufferLength",35);
+    if("maxMaxBufferLength" in h.config)tune("maxMaxBufferLength",70);
     if("backBufferLength" in h.config)tune("backBufferLength",30);
-    if(h.config.fragLoadingMaxRetry<8)tune("fragLoadingMaxRetry",8);
-    if("fragLoadingRetryDelay" in h.config)tune("fragLoadingRetryDelay",500);
-    if("maxBufferHole" in h.config)tune("maxBufferHole",0.8);
-    if("nudgeMaxRetry" in h.config)tune("nudgeMaxRetry",5);
-    if("maxFragLookUpTolerance" in h.config)tune("maxFragLookUpTolerance",0.35);
+    if(h.config.fragLoadingMaxRetry<5)tune("fragLoadingMaxRetry",5);
     function manifest(ev,data){
       if(!active())return;
       attach();
@@ -35976,7 +36046,7 @@ function stelsUakSource(e, t, i) {
       Lampa.Params.trigger("stels_online_av1_support", !0),
       Lampa.Params.trigger("stels_online_save_last_balanser", !1),
       Lampa.Params.trigger("stels_online_log_enabled", !0),
-      Lampa.Params.trigger("stels_online_ashdi_aac_lc", !1),
+      Lampa.Params.trigger("stels_online_ashdi_aac_lc", !0),
       Lampa.Params.trigger("stels_online_videohub_aac_lc", !0),
       Lampa.Params.trigger("stels_online_android_player_fix", !1),
       Lampa.Params.trigger("stels_online_zetflixnet_voice_quality_fix", !1),
@@ -40220,7 +40290,7 @@ return  QRCode;
       i = t.html;
     }),
       (e += "\n        <div class=\"settings-param selector\" data-name=\"stels_online_videohub_aac_lc\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">VideoHub: сумісність AAC-LC</div>\n            <div class=\"settings-param__descr\">Експериментальна підказка AAC-LC для HLS.js. Якщо звук спотворено або зникає, змініть параметр і відкрийте відео повторно. Лише VideoHub.</div>\n            <div class=\"settings-param__value\"></div>\n        </div>"),
-      (e += "\n        <div class=\"settings-param selector\" data-name=\"stels_online_ashdi_aac_lc\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">Ashdi: сумісність AAC-LC</div>\n            <div class=\"settings-param__descr\">Підказка AAC-LC для HLS.js. За замовчуванням вимкнено (Ashdi часто дає HE-AAC). Увімкніть лише якщо немає звуку. Лише Ashdi.</div>\n            <div class=\"settings-param__value\"></div>\n        </div>"),
+      (e += "\n        <div class=\"settings-param selector\" data-name=\"stels_online_ashdi_aac_lc\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">Ashdi: сумісність AAC-LC</div>\n            <div class=\"settings-param__descr\">Експериментальна підказка AAC-LC для HLS.js. Якщо звук спотворено або зникає, змініть параметр і відкрийте відео повторно. Лише Ashdi.</div>\n            <div class=\"settings-param__value\"></div>\n        </div>"),
       (e +=
         '\n        <div class="settings-param selector" data-name="stels_online_log_enabled" data-type="toggle">\n            <div class="settings-param__name">Записувати лог Stels_Online</div>\n            <div class="settings-param__descr">Вмикає або вимикає запис діагностичних подій. Експорт нижче копіює вже записаний лог.</div>\n            <div class="settings-param__value"></div>\n        </div>'),
       (e +=
