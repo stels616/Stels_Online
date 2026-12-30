@@ -8,7 +8,7 @@
       : timeline.link(movie);
     return timeline.view(hash, link);
   }
-  var STELS_ONLINE_VERSION = "1.1.245",
+  var STELS_ONLINE_VERSION = "1.1.246",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -16582,8 +16582,9 @@ function stelsUakSource(e, t, i) {
     next();
   }
   function uaPreparePlayback(item){
-    var urls=[item.file].concat(Object.keys(item.qualitys||{}).map(function(k){return item.qualitys[k];}));
-    uaPlayback={urls:urls,labels:Object.keys(item.qualitys||{}),until:Date.now()+21600000};
+    var labels=Object.keys(item.qualitys||{}).filter(function(k){return typeof item.qualitys[k]==="string"&&/^https?:/i.test(item.qualitys[k]);});
+    var urls=[item.file].concat(labels.map(function(k){return item.qualitys[k];})).filter(function(u,i,a){return u&&a.indexOf(u)===i;});
+    uaPlayback={urls:urls,labels:labels,until:Date.now()+21600000,preferAdaptive:true};
     try{stelsVhInstallHlsHook();}catch(ignore){}
   }
   function uaAacEnabled(){
@@ -16700,7 +16701,9 @@ function stelsUakSource(e, t, i) {
               req=pending=new XMLHttpRequest();
               req.open("GET",ctx.url,true);
               req.responseType="arraybuffer";req.timeout=Math.min(9000,left);
-              if(net&&net.withCredentials)req.withCredentials=true;
+              // Do not set withCredentials: segment proxies respond with ACAO:* which
+              // browsers reject when credentials mode is include (fragLoadError / 403).
+              req.withCredentials=false;
               Object.keys(ctx.headers||{}).forEach(function(k){
                 if(!/^(range|if-range)$/i.test(k))req.setRequestHeader(k,ctx.headers[k]);
               });
@@ -16743,6 +16746,18 @@ function stelsUakSource(e, t, i) {
       };
       return loader;
     };
+  }
+  function uaNeedsRangeRepair(url){
+    // Old ashdi.vip hosts sometimes truncated TS to 512KiB; proxied masters already rewrite
+    // segments through films.aartzz / apx and return complete small files — range-repair
+    // only causes fragLoadError / 403 / stuttering on those paths.
+    try{
+      var u=String(url||"");
+      if(!u)return false;
+      if(/films\.aartzz\.pp\.ua|apx\.lme\.isroot\.in|isroot\.in\/destination/i.test(u))return false;
+      if(/[?&](?:cdn=ashdi|cors=1)/i.test(u)&&/master\.m3u8/i.test(u))return false;
+      return /(?:^|\.)ashdi\.vip\//i.test(u)||/ashdi\.vip\//i.test(u);
+    }catch(e){return false;}
   }
   function uaHlsSession(h,url,events){
     if(h.__stelsAshdi)h.__stelsAshdi.close();
@@ -16960,11 +16975,12 @@ function stelsUakSource(e, t, i) {
     if(hint)tune("defaultAudioCodec","mp4a.40.2");
     var index=session.urls.indexOf(url),requested=index>0?session.labels[index-1]:"auto";
     var Base=h.config.fLoader||h.config.loader;
-    if(typeof Base==="function"){
+    var needRepair=typeof Base==="function"&&uaNeedsRangeRepair(url);
+    if(needRepair){
       tune("fLoader",uaCompleteLoader(Base,active,requested));
       if(h.config.progressive)tune("progressive",false);
     }
-    stelsLog("ashdi-stream-selected",{quality:requested,mode:index>0?"variant":"adaptive",rangeRepair:typeof Base==="function"});
+    stelsLog("ashdi-stream-selected",{quality:requested,mode:index>0?"variant":"adaptive",rangeRepair:needRepair,url_host:(function(){try{return new URL(url).host;}catch(e){return"";}})()});
     if(index===0&&"startLevel" in h.config)tune("startLevel",0);
     // Bound the amount of old video held by MSE on long VOD sessions.
     if("maxBufferLength" in h.config)tune("maxBufferLength",35);
@@ -17317,15 +17333,29 @@ function stelsUakSource(e, t, i) {
                     Lampa.Favorite &&
                     Lampa.Favorite.add &&
                     Lampa.Favorite.add("history", n.movie, 100));
+                // Ashdi: always start from the multi-bitrate master. Forcing a single
+                // signed variant made HLS.js treat it as one level and the old
+                // range-repair loader then broke proxied segment fetches (403).
+                var playUrl = t.file;
+                var playQuality = t.qualitys || false;
+                if(s==="ashdi"&&playQuality&&typeof playQuality==="object"){
+                  try{
+                    var qmap={};
+                    Object.keys(playQuality).forEach(function(k){
+                      if(typeof playQuality[k]==="string"&&/^https?:/i.test(playQuality[k]))qmap[k]=playQuality[k];
+                    });
+                    playQuality=Object.keys(qmap).length?qmap:false;
+                  }catch(ignore){playQuality=false;}
+                }
                 var e = {
-                  url: t.file,
+                  url: playUrl,
                   type: t.type,
                   video_type: t.type,
                   title:
                     ((n.movie && (n.movie.title || n.movie.name)) || "") +
                     (t.season ? " - " + t.title : " - " + l + " - " + t.voice),
-                  quality: t.qualitys || false,
-                  _stels_keep_quality: !!t.qualitys,
+                  quality: playQuality,
+                  _stels_keep_quality: !!playQuality,
                   hls_manifest_timeout: 30000,
                   headers: t.headers,
                   subtitles: t.subtitles,
