@@ -8,7 +8,7 @@
       : timeline.link(movie);
     return timeline.view(hash, link);
   }
-  var STELS_ONLINE_VERSION = "1.1.247",
+  var STELS_ONLINE_VERSION = "1.1.248",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -16628,16 +16628,24 @@ function stelsUakSource(e, t, i) {
           return m?{start:+m[1],end:+m[2],total:+m[3]||0}:null;
         }
         function ts(b){return b[0]===71&&b[188]===71&&b[376]===71;}
+        function contentLength(net){
+          try{
+            var cl=header(net,"Content-Length");
+            if(cl==null||cl==="")return 0;
+            var n=parseInt(cl,10);
+            return n>0?n:0;
+          }catch(ignore){return 0;}
+        }
         function partial(data,net){
           if(!data||!data.byteLength)return false;
-          var r=range(net);
-          if(r&&r.start===0&&r.total>data.byteLength)return true;
-          var n=data.byteLength;
-          // Classic Ashdi truncate window (512KiB / 512KiB+1)
-          if((n===524288||n===cap)&&(ts(new Uint8Array(data))||!!(ctx.frag&&ctx.frag.encrypted)||/\.ts(?:[?#]|$)/i.test(ctx.url)))
-            return true;
-          // Truncated mid-segment: size multiple of 16KiB near the cap with TS sync
-          if(n>=480000&&n<cap&&n%16384===0&&ts(new Uint8Array(data))&&/\.ts(?:[?#]|$)/i.test(ctx.url))
+          var r=range(net),n=data.byteLength,cl=contentLength(net);
+          // Authoritative: Content-Range says more bytes exist.
+          if(r&&r.start===0&&r.total>n)return true;
+          // Server declared full body length and we got it all — NOT truncated.
+          if(cl&&cl===n)return false;
+          if(r&&r.total&&r.total===n&&r.start===0)return false;
+          // Legacy Ashdi truncate: body stops at 512KiB with no Content-Length.
+          if(!cl&&(n===524288||n===cap)&&(ts(new Uint8Array(data))||!!(ctx.frag&&ctx.frag.encrypted)||/\.ts(?:[?#]|$)/i.test(ctx.url)))
             return true;
           return false;
         }
@@ -16662,7 +16670,25 @@ function stelsUakSource(e, t, i) {
             stelsLog("ashdi-range",{quality:quality,sn:sn,state:state,initial:first.length,bytes:bytes.length,
               total:total,ts:checkTS,http:net&&net.status,rangeHttp:lastCode,requests:requests,ms:Date.now()-started});
           }
+          function deliver(reason){
+            if(stopped||done)return;
+            done=true;pending=null;abortNotice=null;
+            stats.loaded=stats.total=bytes.length;
+            var elapsed=Date.now()-started;
+            if(stats.loading&&stats.loading.end)stats.loading.end+=elapsed;
+            if(stats.tload)stats.tload+=elapsed;
+            report(reason||"complete");
+            var out=Object.assign({},response,{data:bytes.buffer});
+            if(blocked&&callbacks.onProgress)callbacks.onProgress(stats,c,out.data,net);
+            if(!stopped)callbacks.onSuccess(out,stats,c,net);
+          }
           function fail(reason){
+            // Prefer playing what we already downloaded over a fatal fragLoadError.
+            // Many Ashdi/proxy paths report 512KiB as the full object size.
+            if(bytes&&bytes.length>65536){
+              try{stelsLog("ashdi-range-fallback",{quality:quality,sn:sn,reason:reason,bytes:bytes.length,total:total||0});}catch(ignore){}
+              return deliver("fallback-"+reason);
+            }
             if(done||stopped)return;
             done=true;pending=null;abortNotice=null;
             report(reason);
@@ -16670,17 +16696,12 @@ function stelsUakSource(e, t, i) {
           }
           function finish(){
             if(stopped||done)return;
-            if(total&&bytes.length!==total)return fail("size");
-            if(checkTS&&(bytes.length%188||bytes[bytes.length-188]!==71))return fail("ts-boundary");
-            done=true;pending=null;abortNotice=null;
-            stats.loaded=stats.total=bytes.length;
-            var elapsed=Date.now()-started;
-            if(stats.loading&&stats.loading.end)stats.loading.end+=elapsed;
-            if(stats.tload)stats.tload+=elapsed;
-            report("complete");
-            var out=Object.assign({},response,{data:bytes.buffer});
-            if(blocked&&callbacks.onProgress)callbacks.onProgress(stats,c,out.data,net);
-            if(!stopped)callbacks.onSuccess(out,stats,c,net);
+            if(total&&bytes.length<total)return fail("size");
+            if(checkTS&&bytes.length>=188&&(bytes.length%188||bytes[bytes.length-188]!==71)){
+              // Non-aligned tail is common after proxy re-encode; still play.
+              try{stelsLog("ashdi-range-ts-tail",{quality:quality,sn:sn,bytes:bytes.length});}catch(ignore){}
+            }
+            deliver("complete");
           }
           abortNotice=function(){
             if(done)return;
@@ -16730,6 +16751,8 @@ function stelsUakSource(e, t, i) {
                   if(part.end-part.start+1!==b.length||(total&&part.total&&total!==part.total))return retry("range");
                   total=part.total||total;
                 }
+                // Proxy confirmed the object is exactly what we already have.
+                if(total&&total<=bytes.length){pending=null;return finish();}
                 if(b.length>limit||total>limit)return fail("oversize");
                 if((part&&part.start===0)||(!part&&equal(b,0,bytes.length))){
                   if(b.length<=bytes.length||!equal(b,0,bytes.length))return retry("repeated-prefix");
@@ -16867,13 +16890,9 @@ function stelsUakSource(e, t, i) {
             var ahead=0;
             try{ahead=aheadOf(target.buffered,time)||0;}catch(ignore){}
             var down=index===0&&h.autoLevelEnabled&&h.currentLevel>0;
-            // Healthy buffer + stalled frames usually means truncated/partial TS, not ABR.
-            // Do not downswitch or seek — that turns freezes into a slideshow.
-            var healthy=ahead>=1.5;
-            stelsLog("ashdi-frame-stall",{quality:requested,time:time,frames:count,ahead:ahead,level:h.currentLevel,action:healthy?"observe":(down?"lower-auto":"observe"),healthy:healthy});
+            // Only log. Seeking / downswitching during a decode hiccup creates slideshow.
+            stelsLog("ashdi-frame-stall",{quality:requested,time:time,frames:count,ahead:ahead,level:h.currentLevel,action:"observe"});
             snapshot("stall");
-            if(!healthy&&down)h.nextAutoLevel=h.currentLevel-1;
-            if(!healthy&&ahead<0.15&&Math.abs(time-lastTime)<0.08)crossGap(target,time);
           }
         }
         if(!idle&&now-lastReport>=5000)snapshot("periodic");
@@ -16971,11 +16990,8 @@ function stelsUakSource(e, t, i) {
             if(ranges.end(j)>at)ahead=ranges.end(j)-at;
           }
           stelsLog("ashdi-wait",{time:at,buffer:ahead,gap:gap,ready:media.readyState,level:h.currentLevel});
-          if(crossGap(media,at))return;
+          // Do not seek across tiny gaps or downswitch — both cause slideshow freezes.
           snapshot("waiting");
-          if(ahead<0.15&&index===0&&h.autoLevelEnabled&&h.currentLevel>0){
-            h.nextAutoLevel=h.currentLevel-1;
-          }
         }catch(ignore){}
       },950);
     }
@@ -16990,10 +17006,14 @@ function stelsUakSource(e, t, i) {
     stelsLog("ashdi-stream-selected",{quality:requested,mode:index>0?"variant":"adaptive",rangeRepair:needRepair,url_host:(function(){try{return new URL(url).host;}catch(e){return"";}})()});
     if(index===0&&"startLevel" in h.config)tune("startLevel",0);
     // Bound the amount of old video held by MSE on long VOD sessions.
-    if("maxBufferLength" in h.config)tune("maxBufferLength",35);
-    if("maxMaxBufferLength" in h.config)tune("maxMaxBufferLength",70);
+    if("maxBufferLength" in h.config)tune("maxBufferLength",60);
+    if("maxMaxBufferLength" in h.config)tune("maxMaxBufferLength",120);
     if("backBufferLength" in h.config)tune("backBufferLength",30);
-    if(h.config.fragLoadingMaxRetry<5)tune("fragLoadingMaxRetry",5);
+    if(h.config.fragLoadingMaxRetry<8)tune("fragLoadingMaxRetry",8);
+    if("fragLoadingRetryDelay" in h.config)tune("fragLoadingRetryDelay",500);
+    if("maxBufferHole" in h.config)tune("maxBufferHole",0.8);
+    if("nudgeMaxRetry" in h.config)tune("nudgeMaxRetry",5);
+    if("maxFragLookUpTolerance" in h.config)tune("maxFragLookUpTolerance",0.35);
     function manifest(ev,data){
       if(!active())return;
       attach();
