@@ -8,7 +8,7 @@
       : timeline.link(movie);
     return timeline.view(hash, link);
   }
-  var STELS_ONLINE_VERSION = "1.1.246",
+  var STELS_ONLINE_VERSION = "1.1.247",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -16588,8 +16588,10 @@ function stelsUakSource(e, t, i) {
     try{stelsVhInstallHlsHook();}catch(ignore){}
   }
   function uaAacEnabled(){
-    try{var value=Lampa.Storage.get("stels_online_ashdi_aac_lc",true);return value===true||value===1||value==="true"||value==="1";}
-    catch(ignore){return true;}
+    // Default OFF: Ashdi often ships HE-AAC (mp4a.40.5). Forcing LC (40.2) causes
+    // decode stalls that look like a slideshow even with a healthy buffer.
+    try{var value=Lampa.Storage.get("stels_online_ashdi_aac_lc",false);return value===true||value===1||value==="true"||value==="1";}
+    catch(ignore){return false;}
   }
   // Ashdi VOD may return only bytes 0..524288. Assemble BEFORE the demuxer
   // receives either progress or success. Leave HLS byte-range playlists alone.
@@ -16630,8 +16632,14 @@ function stelsUakSource(e, t, i) {
           if(!data||!data.byteLength)return false;
           var r=range(net);
           if(r&&r.start===0&&r.total>data.byteLength)return true;
-          return data.byteLength===cap&&(ts(new Uint8Array(data))||
-             !!(ctx.frag&&ctx.frag.encrypted)||/\.ts(?:[?#]|$)/i.test(ctx.url));
+          var n=data.byteLength;
+          // Classic Ashdi truncate window (512KiB / 512KiB+1)
+          if((n===524288||n===cap)&&(ts(new Uint8Array(data))||!!(ctx.frag&&ctx.frag.encrypted)||/\.ts(?:[?#]|$)/i.test(ctx.url)))
+            return true;
+          // Truncated mid-segment: size multiple of 16KiB near the cap with TS sync
+          if(n>=480000&&n<cap&&n%16384===0&&ts(new Uint8Array(data))&&/\.ts(?:[?#]|$)/i.test(ctx.url))
+            return true;
+          return false;
         }
         if(callbacks.onProgress)cb.onProgress=function(stats,c,data,net){
           if(stopped)return;
@@ -16739,6 +16747,7 @@ function stelsUakSource(e, t, i) {
               req.send();
             }catch(err){if(req)retry("request");else fail("xhr");}
           }
+          try{stelsLog("ashdi-range-repair",{quality:quality,sn:sn,bytes:bytes.length,total:total||0,url:(ctx.url||"").slice(0,120)});}catch(ignore){}
           report("partial");
           read(false);
         };
@@ -16748,16 +16757,11 @@ function stelsUakSource(e, t, i) {
     };
   }
   function uaNeedsRangeRepair(url){
-    // Old ashdi.vip hosts sometimes truncated TS to 512KiB; proxied masters already rewrite
-    // segments through films.aartzz / apx and return complete small files — range-repair
-    // only causes fragLoadError / 403 / stuttering on those paths.
-    try{
-      var u=String(url||"");
-      if(!u)return false;
-      if(/films\.aartzz\.pp\.ua|apx\.lme\.isroot\.in|isroot\.in\/destination/i.test(u))return false;
-      if(/[?&](?:cdn=ashdi|cors=1)/i.test(u)&&/master\.m3u8/i.test(u))return false;
-      return /(?:^|\.)ashdi\.vip\//i.test(u)||/ashdi\.vip\//i.test(u);
-    }catch(e){return false;}
+    // Ashdi (and its aartzz/apx proxies) still often truncate TS to the first 512KiB.
+    // Without assembly those partial frags demux into incomplete GOPs → slideshow freezes.
+    // Complete small segments pass through partial() unchanged, so always allow repair
+    // while an Ashdi uaPlayback session is active.
+    return true;
   }
   function uaHlsSession(h,url,events){
     if(h.__stelsAshdi)h.__stelsAshdi.close();
@@ -16863,10 +16867,13 @@ function stelsUakSource(e, t, i) {
             var ahead=0;
             try{ahead=aheadOf(target.buffered,time)||0;}catch(ignore){}
             var down=index===0&&h.autoLevelEnabled&&h.currentLevel>0;
-            stelsLog("ashdi-frame-stall",{quality:requested,time:time,frames:count,ahead:ahead,level:h.currentLevel,action:down?"lower-auto":"observe"});
+            // Healthy buffer + stalled frames usually means truncated/partial TS, not ABR.
+            // Do not downswitch or seek — that turns freezes into a slideshow.
+            var healthy=ahead>=1.5;
+            stelsLog("ashdi-frame-stall",{quality:requested,time:time,frames:count,ahead:ahead,level:h.currentLevel,action:healthy?"observe":(down?"lower-auto":"observe"),healthy:healthy});
             snapshot("stall");
-            if(down)h.nextAutoLevel=h.currentLevel-1;
-            if(ahead<0.15&&Math.abs(time-lastTime)<0.08)crossGap(target,time);
+            if(!healthy&&down)h.nextAutoLevel=h.currentLevel-1;
+            if(!healthy&&ahead<0.15&&Math.abs(time-lastTime)<0.08)crossGap(target,time);
           }
         }
         if(!idle&&now-lastReport>=5000)snapshot("periodic");
@@ -16916,7 +16923,7 @@ function stelsUakSource(e, t, i) {
           if(start<=time&&end>time+0.15)return false;
           if(start<=time)continue;
           var gap=start-time;
-          if(gap>6||end-start<0.25)return false;
+          if(gap>6||end-start<0.25||gap<0.2)return false;
           if(refillTimer)return true;
           if(gap>0.35){
             // Retry only a confirmed missing range without resetting the media element.
@@ -36046,7 +36053,7 @@ function stelsUakSource(e, t, i) {
       Lampa.Params.trigger("stels_online_av1_support", !0),
       Lampa.Params.trigger("stels_online_save_last_balanser", !1),
       Lampa.Params.trigger("stels_online_log_enabled", !0),
-      Lampa.Params.trigger("stels_online_ashdi_aac_lc", !0),
+      Lampa.Params.trigger("stels_online_ashdi_aac_lc", !1),
       Lampa.Params.trigger("stels_online_videohub_aac_lc", !0),
       Lampa.Params.trigger("stels_online_android_player_fix", !1),
       Lampa.Params.trigger("stels_online_zetflixnet_voice_quality_fix", !1),
@@ -40290,7 +40297,7 @@ return  QRCode;
       i = t.html;
     }),
       (e += "\n        <div class=\"settings-param selector\" data-name=\"stels_online_videohub_aac_lc\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">VideoHub: сумісність AAC-LC</div>\n            <div class=\"settings-param__descr\">Експериментальна підказка AAC-LC для HLS.js. Якщо звук спотворено або зникає, змініть параметр і відкрийте відео повторно. Лише VideoHub.</div>\n            <div class=\"settings-param__value\"></div>\n        </div>"),
-      (e += "\n        <div class=\"settings-param selector\" data-name=\"stels_online_ashdi_aac_lc\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">Ashdi: сумісність AAC-LC</div>\n            <div class=\"settings-param__descr\">Експериментальна підказка AAC-LC для HLS.js. Якщо звук спотворено або зникає, змініть параметр і відкрийте відео повторно. Лише Ashdi.</div>\n            <div class=\"settings-param__value\"></div>\n        </div>"),
+      (e += "\n        <div class=\"settings-param selector\" data-name=\"stels_online_ashdi_aac_lc\" data-type=\"toggle\">\n            <div class=\"settings-param__name\">Ashdi: сумісність AAC-LC</div>\n            <div class=\"settings-param__descr\">Підказка AAC-LC для HLS.js. За замовчуванням вимкнено (Ashdi часто дає HE-AAC). Увімкніть лише якщо немає звуку. Лише Ashdi.</div>\n            <div class=\"settings-param__value\"></div>\n        </div>"),
       (e +=
         '\n        <div class="settings-param selector" data-name="stels_online_log_enabled" data-type="toggle">\n            <div class="settings-param__name">Записувати лог Stels_Online</div>\n            <div class="settings-param__descr">Вмикає або вимикає запис діагностичних подій. Експорт нижче копіює вже записаний лог.</div>\n            <div class="settings-param__value"></div>\n        </div>'),
       (e +=
