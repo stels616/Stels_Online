@@ -17147,7 +17147,17 @@ function stelsUakSource(e, t, i) {
     function movieCards(api,id,requestId){
       var originalRow,cards=[],restored=false,refreshed=false;
       function live(){return requestId===revision&&stillActive();}
-      function generic(item){return /^(ashdi|озвучення|переклад 1)$/i.test(item.title);}
+      // Single placeholder titles from UAFilms/Ashdi — expand via HLS AUDIO groups.
+      function generic(item){
+        var t=String((item&&item.title)||"").trim();
+        return /^(ashdi|озвучення|озвучка|переклад(?:\s*\d+)?|свій(?:sub)?|свій\s*sub|sub|audio|track\s*\d*|1)$/i.test(t);
+      }
+      function needsAudioProbe(item){
+        if(!item||item.type!=="hls")return false;
+        if(generic(item))return true;
+        // API often returns one named track (e.g. СвійSUB) while the master has several AUDIO groups.
+        return true;
+      }
       function add(item){
         for(var j=0;j<cards.length;j++){
           var prev=cards[j];
@@ -17165,8 +17175,17 @@ function stelsUakSource(e, t, i) {
       function receive(row,mapped){
         if(!live()||!stelsUaMatches(row,"ashdi"))return;
         var items=mapped||f(row),changed=false;
-        if(items.length===1&&generic(items[0]))originalRow=row;
+        if(items.length===1)originalRow=row;
         if(cards.length===1&&generic(cards[0])&&items.length>1&&items.every(function(it){return !generic(it);}))cards=[];
+        // Replace a single placeholder card with a richer multi-track set from the same origin.
+        if(cards.length===1&&items.length>1&&items.every(function(it){return !generic(it);})){
+          try{
+            var sameOrigin=items.every(function(it){
+              try{return new URL(it.file).origin===new URL(cards[0].file).origin;}catch(e){return false;}
+            });
+            if(sameOrigin)cards=[];
+          }catch(ignore){}
+        }
         stelsLog("ashdi-input",{sources:(row.sources||row.items||[]).length,tracks:items.length});
         items.forEach(function(it){if(add(it))changed=true;});
         if(changed)render();
@@ -17191,10 +17210,13 @@ function stelsUakSource(e, t, i) {
             });
           }
         }
-        if(originalRow&&generic(first)&&api.audioUrl){
+        // Always probe single HLS card for multiple AUDIO renditions (not only generic titles).
+        if(originalRow&&needsAudioProbe(first)&&api.audioUrl){
           uaProbe(first.file,first.headers,function(info){
-            if(!live()||cards.length!==1||!generic(cards[0])||!info.audio||info.audio.length<2)return;
-            var source=(originalRow.sources||originalRow.items)[0];
+            if(!live()||cards.length!==1||!info.audio||info.audio.length<2)return;
+            var source=(originalRow.sources||originalRow.items||[])[0];
+            if(!source)return;
+            stelsLog("ashdi-audio-expand",{from:first.title||first.voice,tracks:info.audio.slice(0,12)});
             receive(Object.assign({},originalRow,{sources:[Object.assign({},source,{audioTracks:info.audio})]}));
           });
         }
