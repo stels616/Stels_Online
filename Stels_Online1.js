@@ -8,7 +8,7 @@
       : timeline.link(movie);
     return timeline.view(hash, link);
   }
-  var STELS_ONLINE_VERSION = "1.1.250",
+  var STELS_ONLINE_VERSION = "1.1.251",
     STELS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#050505"/><stop offset="1" stop-color="#00d36f"/></linearGradient></defs><rect width="128" height="128" rx="28" fill="url(#g)"/><text x="64" y="77" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="42" font-weight="800" fill="#fff">SO</text></svg>',
     STELS_ICON_URL = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(STELS_ICON_SVG),
@@ -15590,8 +15590,18 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
     function norm(value) {
       return String(value == null ? "" : value).toLowerCase().replace(/[^a-z0-9\u0400-\u04ff]+/g, "");
     }
-    function embedUrl(src, season, episode) {
+    function normalizeEmbedUrl(src) {
       var url = String(src || "");
+      if (!url) return "";
+      // Use Liftw's own consumer identity. Partner/embed tracking parameters can
+      // select a different ad campaign (observed with host=lift.com in add.har).
+      url = url.replace(/([?&])host=[^&]*/i, "$1host=liftw.ws");
+      url = url.replace(/([?&])(?:imp2|imp3|t2|ht)=[^&]*/gi, "");
+      url = url.replace(/\?&/, "?").replace(/[?&]$/, "");
+      return url;
+    }
+    function embedUrl(src, season, episode) {
+      var url = normalizeEmbedUrl(src);
       if (!url) return "";
       url = url.replace(/([?&])season=\d+/i, "$1season=" + season);
       url = url.replace(/([?&])episode=\d+/i, "$1episode=" + episode);
@@ -15668,7 +15678,10 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
     function buildResult(found, pageUrl) {
       var mp4 = found.items.filter(function (i) { return !i.hls && i.quality > 0; });
       var dash = found.items.filter(function (i) { return i.dash; });
-      var pool = mp4.length ? mp4 : (dash.length ? dash : found.items);
+      // Liftw's embed page may expose both the main DASH stream and auxiliary MP4 URLs.
+      // Prefer DASH whenever present: it is the primary media source, while MP4 URLs
+      // can be alternate/auxiliary resources and must not override the main stream.
+      var pool = dash.length ? dash : (mp4.length ? mp4 : found.items);
       pool = pool.slice().sort(function (a, b) { return b.quality - a.quality; });
       var qualitys = false;
       if (mp4.length > 1) {
@@ -15882,7 +15895,7 @@ function cleanMovieTitle(s){return clean(s).replace(/\s*·\s*С\d+Е\d+$/i,'').t
         if (current !== revision || destroyed) return;
         component.loading(false);
         info = raw && (raw.item || raw.data || raw) || {};
-        base = String(info.iframe_uri || "");
+        base = normalizeEmbedUrl(info.iframe_uri || "");
         seasons = normalizeEpisodes(info);
         if (!base) return component.empty("Liftw: не вдалося отримати адресу плеєра");
         if (!choice_saved && seasons.length) {
